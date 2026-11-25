@@ -26,6 +26,7 @@ export default function Stories() {
                     key={user.id}
                     username={user.username}
                     img={user.img}
+                
                 />
             ))}
         </div>

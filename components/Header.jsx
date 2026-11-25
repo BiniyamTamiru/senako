@@ -11,7 +11,9 @@ import {
 
 export default function Header() {
   return (
+    
     <header className="sticky top-0 z-50 w-full border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-md">
+
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-3 sm:h-16 sm:px-6">
 
         {/* Logo */}
@@ -30,11 +32,11 @@ export default function Header() {
             className="h-9 w-9 object-contain lg:hidden"
           />
         </div>
-
+     
         {/* Search */}
         <div className="relative min-w-0 max-w-md flex-1">
           <MagnifyingGlassIcon className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
-
+          
           <input
             type="search"
             placeholder="Search"
