@@ -1,5 +1,10 @@
 import React from 'react'
-import { EllipsisHorizontalIcon } from "@heroicons/react/24/outline";
+import {
+  EllipsisHorizontalIcon,
+  HeartIcon,
+  ChatBubbleOvalLeftIcon,
+  BookmarkIcon
+} from "@heroicons/react/24/outline";
 
 export default function Post({img, username, caption, userImg, id}) {
   return (
@@ -14,6 +19,16 @@ export default function Post({img, username, caption, userImg, id}) {
 
         {/* post image */}
         <img className="w-full" src={img} alt="" />
+
+        {/* post buttons */}
+        <div className="flex justify-between px-4 pt-4">
+          <div className="flex space-x-4">
+             <HeartIcon className="btn"/>
+             <ChatBubbleOvalLeftIcon className="btn"/>
+          </div>
+
+          <BookmarkIcon className="btn"/>
+        </div>
     </div>
   )
 }

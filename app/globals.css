@@ -1,8 +1,14 @@
 @import "tailwindcss";
 
+@layer components {
+  .btn {
+    @apply size-7 cursor-pointer transition-transform duration-200 ease-out hover:scale-125;
+  }
+}
+
 :root {
   --background: #ffffff;
-  --foreground: #171717; /* Default text color for your white background */
+  --foreground: #171717;
 }
 
 @theme inline {
