@@ -1,6 +1,7 @@
 // components/Feed.tsx
 import Stories from "./Stories";
-import Posts from "./posts";
+import Posts from "./posts"
+import MinProfile from "./miniProfile";
 
 export default function Feed() {
   return (
@@ -13,8 +14,13 @@ export default function Feed() {
       </section>
 
       <section className="hidden md:inline-grid md:col-span-1">
+        <div className="fixed w-[380px]"> 
+
+        
         {/* mini profile */}
+          <MinProfile />
         {/* suggestions */}
+        </div>
       </section>
     </main>
   );
