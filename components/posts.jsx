@@ -1,5 +1,7 @@
+"use client";
 import React from 'react'
 import Post from './post'
+
 
 export default function Posts() {
   const posts = [
@@ -20,7 +22,7 @@ export default function Posts() {
   ]
 
   return (
-    <div>
+    <div className="space-y-4">
       {
         posts.map((post) => (
           <Post

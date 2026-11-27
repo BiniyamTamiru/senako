@@ -20,13 +20,12 @@ export default function Stories() {
     }, []);
 
     return (
-        <div className="flex space-x-4 p-4 bg-white mt-8 border border-gray-200 overflow-x-auto rounded-sm scrollbar-none">
+        <div className="-mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 scrollbar-none sm:mx-0 sm:px-0">
             {storyUsers.map((user) => (
                 <Story
                     key={user.id}
                     username={user.username}
                     img={user.img}
-                
                 />
             ))}
         </div>

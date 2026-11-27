@@ -15,7 +15,6 @@ export default function Header() {
     <header className="sticky top-0 z-50 w-full border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-md">
 
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-3 sm:h-16 sm:px-6">
-
         {/* Logo */}
         <div className="flex shrink-0 cursor-pointer items-center">
           {/* Desktop Logo */}
