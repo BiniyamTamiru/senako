@@ -15,6 +15,7 @@ export default function Story({ username, img }) {
 
             <p className="text-xs text-gray-700 w-16 truncate text-center mt-1">
                 {username}
+                
             </p>
         </div>
     );
