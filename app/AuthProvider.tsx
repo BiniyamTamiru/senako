@@ -1,8 +1,6 @@
 "use client";
 
 import { SessionProvider } from "next-auth/react";
-import { RecoilRoot } from "recoil";
-
 
 export default function AuthProvider({
   children,
@@ -11,9 +9,7 @@ export default function AuthProvider({
 }) {
   return (
     <SessionProvider>
-      <RecoilRoot>
       {children}
-      </RecoilRoot>
     </SessionProvider>
   );
 }
