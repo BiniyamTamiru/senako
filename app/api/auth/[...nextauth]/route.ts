@@ -17,6 +17,20 @@ const handler = NextAuth({
     signIn: "/auth/signin",
   },
 
+  callbacks: {
+    async session({ session, token }) {
+      if (session.user) {
+        Object.assign(session.user, {
+          username: session.user.name?.split(" ")[0].toLowerCase(),
+        });
+
+        Object.assign(session.user, { id: token.sub! });
+      }
+
+      return session;
+    },
+  },
+
   secret: process.env.NEXTAUTH_SECRET,
 });
 

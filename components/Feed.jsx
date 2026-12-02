@@ -1,11 +1,22 @@
-// components/Feed.tsx
+"use client";
+
 import Stories from "./Stories";
-import Posts from "./posts"
+import Posts from "./posts";
 import MinProfile from "./miniProfile";
 import Suggestion from "./Suggestion";
+import { useSession } from "next-auth/react";
+
 export default function Feed() {
+  const { data: session } = useSession();
+
   return (
-    <main className="mx-auto grid grid-cols-1 bg-[#F3F4FA] px-3 pb-24 pt-3 sm:px-4 md:max-w-6xl md:grid-cols-3 md:gap-6">
+    <main
+      className={
+        session
+          ? "mx-auto grid grid-cols-1 bg-[#F3F4FA] px-3 pb-24 pt-3 sm:px-4 md:max-w-6xl md:grid-cols-3 md:gap-6"
+          : "mx-auto grid grid-cols-1 bg-[#F3F4FA] px-3 pb-24 pt-3 sm:px-4 md:max-w-6xl md:grid-cols-3 md:gap-6"
+      }
+    >
       <section className="md:col-span-2">
         <Stories />
 
@@ -14,13 +25,12 @@ export default function Feed() {
       </section>
 
       <section className="hidden md:inline-grid md:col-span-1">
-        <div className="fixed w-[380px]"> 
-
-        
-        {/* mini profile */}
+        <div className="fixed w-[380px]">
+          {/* mini profile */}
           <MinProfile />
-        {/* suggestions */}
-        <Suggestion /> 
+
+          {/* suggestions */}
+          <Suggestion />
         </div>
       </section>
     </main>
