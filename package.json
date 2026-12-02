@@ -18,7 +18,8 @@
     "next-auth": "^4.24.15",
     "postcss": "^8.5.32",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "recoil": "^0.7.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
