@@ -4,10 +4,13 @@
 import { useRef, useState } from "react";
 import Modal from "react-modal";
 import { useModalStore } from "../store/modalStore";
+
 import {
   XMarkIcon,
   PhotoIcon,
 } from "@heroicons/react/24/outline";
+
+import { useSession } from "next-auth/react";
 
 export default function UploadModal() {
   const open = useModalStore((state) => state.isOpen);
@@ -15,25 +18,48 @@ export default function UploadModal() {
 
   const filePickerRef = useRef(null);
 
+  const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [caption, setCaption] = useState("");
 
+  const { data: session } = useSession();
+
+  // Select image
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
 
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      alert("Please select an image file.");
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      alert("Please select a JPG, PNG, WEBP, or GIF image.");
+      e.target.value = "";
       return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      alert("Image size must be less than 5 MB.");
+      e.target.value = "";
+      return;
+    }
+
+    if (preview) {
+      URL.revokeObjectURL(preview);
     }
 
     setSelectedFile(file);
     setPreview(URL.createObjectURL(file));
   };
 
-  const handleClose = () => {
+  // Reset form
+  const resetForm = () => {
     if (preview) {
       URL.revokeObjectURL(preview);
     }
@@ -41,22 +67,94 @@ export default function UploadModal() {
     setSelectedFile(null);
     setPreview(null);
     setCaption("");
+
+    if (filePickerRef.current) {
+      filePickerRef.current.value = "";
+    }
+  };
+
+  // Close modal
+  const handleClose = () => {
+    if (loading) return;
+
+    resetForm();
     closeModal();
   };
 
-  const handleShare = () => {
+  // Upload and share post
+  const handleShare = async () => {
+    if (loading) return;
+
     if (!selectedFile) {
       alert("Please select an image first.");
       return;
     }
 
-    console.log("Selected image:", selectedFile);
-    console.log("Caption:", caption);
+    if (!session?.user) {
+      alert("Please sign in to share a post.");
+      return;
+    }
 
-    // Next step: Upload image to Firebase Storage
-    // and save post information in Firestore.
+    try {
+      setLoading(true);
 
-    handleClose();
+      // Prepare form data
+      const formData = new FormData();
+
+      formData.append("image", selectedFile);
+      formData.append("caption", caption.trim());
+
+      // Send request to Next.js API
+      const response = await fetch("/api/posts", {
+        method: "POST",
+        body: formData,
+      });
+
+      // Read response safely
+      const responseText = await response.text();
+
+      let result;
+
+      try {
+        result = JSON.parse(responseText);
+      } catch {
+        console.error(
+          "Server returned a non-JSON response:",
+          responseText
+        );
+
+        throw new Error(
+          `Unexpected server response (HTTP ${response.status}). Check your Next.js terminal.`
+        );
+      }
+
+      // Check response status
+      if (!response.ok) {
+        throw new Error(
+          result.error || "Failed to share your post."
+        );
+      }
+
+      if (!result.success) {
+        throw new Error("Post could not be saved.");
+      }
+
+      alert("Your post was shared successfully!");
+
+      // Reset after successful upload
+      resetForm();
+      closeModal();
+
+    } catch (error) {
+      console.error("Error sharing post:", error);
+
+      alert(
+        error.message || "Failed to share your post. Please try again."
+      );
+
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -75,7 +173,8 @@ export default function UploadModal() {
 
         <button
           onClick={handleClose}
-          className="p-2 rounded-full hover:bg-gray-100 transition"
+          disabled={loading}
+          className="p-2 rounded-full hover:bg-gray-100 transition disabled:opacity-50"
         >
           <XMarkIcon className="h-6 w-6 text-gray-600" />
         </button>
@@ -87,7 +186,7 @@ export default function UploadModal() {
         {/* Hidden File Input */}
         <input
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp,image/gif"
           ref={filePickerRef}
           onChange={handleFileChange}
           className="hidden"
@@ -95,7 +194,9 @@ export default function UploadModal() {
 
         {/* Upload Area */}
         <div
-          onClick={() => filePickerRef.current?.click()}
+          onClick={() =>
+            !loading && filePickerRef.current?.click()
+          }
           className="flex flex-col items-center justify-center border-2 border-dashed border-indigo-300 rounded-xl p-6 bg-indigo-50/40 hover:bg-indigo-50 transition cursor-pointer"
         >
           {preview ? (
@@ -114,7 +215,7 @@ export default function UploadModal() {
                 Share your moments
               </h3>
 
-              <p className=" text-sm text-gray-500 mt-2 text-center">
+              <p className="text-sm text-gray-500 mt-2 text-center">
                 Choose a photo to share with the Senako community
               </p>
             </>
@@ -122,11 +223,12 @@ export default function UploadModal() {
 
           <button
             type="button"
+            disabled={loading}
             onClick={(e) => {
               e.stopPropagation();
               filePickerRef.current?.click();
             }}
-            className="cursor-pointer mt-5 px-6 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 transition"
+            className="cursor-pointer mt-5 px-6 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 transition disabled:opacity-50"
           >
             {preview ? "Change photo" : "Select from computer"}
           </button>
@@ -144,16 +246,18 @@ export default function UploadModal() {
             placeholder="What's happening in your life?"
             className="w-full resize-none border rounded-xl p-3 text-sm outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
             rows={3}
+            maxLength={2200}
+            disabled={loading}
           />
         </div>
 
         {/* Share Button */}
         <button
           onClick={handleShare}
-          disabled={!selectedFile}
+          disabled={!selectedFile || loading}
           className="w-full py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          Share Post
+          {loading ? "Uploading..." : "Share Post"}
         </button>
       </div>
     </Modal>

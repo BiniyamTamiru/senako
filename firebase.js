@@ -14,12 +14,12 @@ const firebaseConfig = {
 // Initialize Firebase
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
+// Initialize Firestore
 const db = getFirestore(app);
+
+// Initialize Firebase Storage
 const storage = getStorage(app);
 
-if(storage==all){
-    console.log("all are correct ");
-}
-
+console.log("Firebase initialized successfully!");
 
 export { app, db, storage };
