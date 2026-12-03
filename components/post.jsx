@@ -31,7 +31,7 @@ function ActionPill({ icon, label, count, active, activeClass, onClick }) {
   );
 }
 
-export default function Post({img, username, caption, userImg, id, relates = 0, supports = 0, reflections = 0}) {
+export default function Post({image, username, caption, profileImg, id, relates = 0, supports = 0, reflections = 0}) {
   // light local UI state for the new action bar
   const [related, setRelated] = useState(false);
   const [supported, setSupported] = useState(false);
@@ -44,7 +44,7 @@ export default function Post({img, username, caption, userImg, id, relates = 0, 
         {/* post header */}
         <div className="flex items-center gap-3 px-4 pb-1 pt-4">
             <img
-              src={userImg}
+              src={profileImg}
               alt={username}
               className="h-11 w-11 rounded-full border border-indigo-100 object-cover"
             />
@@ -69,11 +69,11 @@ export default function Post({img, username, caption, userImg, id, relates = 0, 
         </p>
 
         {/* post image supports the story */}
-        {img && (
+        {image && (
           <div className="px-3">
             <img
               className="max-h-[480px] w-full rounded-2xl object-cover"
-              src={img}
+              src={image}
               alt={`Photo shared by ${username}`}
             />
           </div>
