@@ -16,6 +16,8 @@ import {
 } from "@heroicons/react/24/solid";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { db } from "../firebase";
 
 /* Pill-shaped action: icon + label + optional count */
 function ActionPill({ icon, label, count, active, activeClass, onClick }) {
@@ -36,11 +38,11 @@ function ActionPill({ icon, label, count, active, activeClass, onClick }) {
 }
 
 export default function Post({
+  id,
   image,
   username,
   caption,
   profileImg,
-  id,
   relates = 0,
   supports = 0,
   reflections = 0,
@@ -49,8 +51,30 @@ export default function Post({
   const [related, setRelated] = useState(false);
   const [supported, setSupported] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [comment, setComment] = useState("");
   const commentRef = useRef(null);
   const router = useRouter();
+
+  async function sendComment(e) {
+    e.preventDefault();
+    const commentToSend = comment.trim();
+    if (!commentToSend || !id || !session?.user) return;
+
+    setComment("");
+
+    try {
+      await addDoc(collection(db, "posts", id, "comments"), {
+        comment: commentToSend,
+        username:
+          session.user.username || session.user.name || "Anonymous",
+        userImage: session.user.image || "/image/logo.png",
+        timestamp: serverTimestamp(),
+      });
+    } catch (err) {
+      console.error("Failed to post comment:", err);
+      setComment(commentToSend);
+    }
+  }
 
   return (
     <article className="overflow-hidden rounded-3xl bg-white shadow-[0_10px_30px_-18px_rgba(30,27,75,0.35)] ring-1 ring-indigo-950/5">
@@ -150,10 +174,15 @@ export default function Post({
             </button>
           </div>
 
-          <form className="mx-3 mb-3 flex items-center gap-2 rounded-full bg-[#F3F4FA] pl-3 pr-1.5">
+          <form
+            onSubmit={sendComment}
+            className="mx-3 mb-3 flex items-center gap-2 rounded-full bg-[#F3F4FA] pl-3 pr-1.5"
+          >
             <FaceSmileIcon className="h-6 w-6 shrink-0 cursor-pointer text-slate-400" />
 
             <input
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
               ref={commentRef}
               className="min-h-[44px] flex-1 border-none bg-transparent text-[15px] text-slate-800 outline-none placeholder:text-slate-400"
               type="text"
@@ -161,8 +190,9 @@ export default function Post({
             />
 
             <button
-              type="button"
-              className="min-h-[36px] rounded-full bg-indigo-950 px-4 text-sm font-semibold text-white transition hover:bg-indigo-900 active:scale-95"
+              type="submit"
+              disabled={!comment.trim()}
+              className="min-h-[36px] rounded-full bg-indigo-950 px-4 text-sm font-semibold text-white transition hover:bg-indigo-900 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Post
             </button>
