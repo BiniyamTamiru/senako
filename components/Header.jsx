@@ -1,35 +1,37 @@
 "use client";
 
 import React from "react";
+import { useRouter } from "next/navigation";
 import {
   MagnifyingGlassIcon,
   PlusCircleIcon,
 } from "@heroicons/react/24/outline";
-
 import { HomeIcon } from "@heroicons/react/24/solid";
 import { useSession, signIn, signOut } from "next-auth/react";
 import { useModalStore } from "../store/modalStore";
 
 export default function Header() {
+  const router = useRouter();
   const { data: session } = useSession();
   const openModal = useModalStore((state) => state.openModal);
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-3 sm:h-16 sm:px-6">
-
         {/* Logo */}
         <div className="flex shrink-0 cursor-pointer items-center">
           <img
             src="/image/image.png"
             alt="Logo"
             className="hidden h-12 w-32 object-contain lg:block"
+            onClick={() => router.push("/")}
           />
 
           <img
             src="/image/logo.png"
             alt="Logo"
             className="h-9 w-9 object-contain lg:hidden"
+            onClick={() => router.push("/")}
           />
         </div>
 
@@ -47,11 +49,11 @@ export default function Header() {
 
         {/* Navigation Icons */}
         <nav className="flex shrink-0 items-center gap-3 sm:gap-5">
-
           {/* Home */}
           <button
             type="button"
             aria-label="Home"
+            onClick={() => router.push("/")}
             className="hidden rounded-full p-1.5 transition hover:bg-gray-100 md:block"
           >
             <HomeIcon className="h-6 w-6 cursor-pointer text-gray-800 transition-transform hover:scale-110" />
@@ -92,7 +94,6 @@ export default function Header() {
               />
             </button>
           )}
-
         </nav>
       </div>
     </header>

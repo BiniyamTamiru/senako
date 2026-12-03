@@ -64,14 +64,7 @@ export default function Posts() {
     );
   }
 
-  if (posts.length === 0) {
-    return (
-      <div className="rounded-xl bg-white p-6 text-center text-gray-500">
-        No posts available yet.
-      </div>
-    );
-  }
-
+ 
   return (
     <div className="space-y-4">
       {posts.map((post) => (
