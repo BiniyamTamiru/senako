@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useRef, useState } from "react";
@@ -200,11 +199,13 @@ export default function UploadModal() {
           className="flex flex-col items-center justify-center border-2 border-dashed border-indigo-300 rounded-xl p-6 bg-indigo-50/40 hover:bg-indigo-50 transition cursor-pointer"
         >
           {preview ? (
-            <img
-              src={preview}
-              alt="Selected image preview"
-              className="max-h-64 w-full object-contain rounded-lg"
-            />
+            <div className="w-full aspect-[4/5] max-h-64 overflow-hidden rounded-lg bg-black">
+              <img
+                src={preview}
+                alt="Selected image preview"
+                className="w-full h-full object-cover object-center"
+              />
+            </div>
           ) : (
             <>
               <div className="bg-indigo-100 p-4 rounded-full mb-4">

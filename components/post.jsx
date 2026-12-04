@@ -1,4 +1,3 @@
-
 "use client";
 
 import React, { useRef, useState, useEffect } from "react";
@@ -32,6 +31,7 @@ import {
   setDoc,
   deleteDoc,
 } from "firebase/firestore";
+ 
 
 import { db } from "../firebase";
 import Moment from "react-moment";
@@ -303,12 +303,14 @@ export default function Post({
       {/* POST IMAGE */}
       {image && (
         <div className="px-3">
-          <img
-            className="max-h-[480px] w-full rounded-2xl object-cover"
-            src={image}
-            alt={`Photo shared by ${username}`}
-            onClick={() => router.push("/")}
-          />
+          <div className="aspect-[4/5] max-h-[540px] w-full overflow-hidden rounded-2xl bg-slate-950">
+            <img
+              className="h-full w-full cursor-pointer object-cover object-center"
+              src={image}
+              alt={`Photo shared by ${username}`}
+              onClick={() => router.push("/")}
+            />
+          </div>
         </div>
       )}
 
