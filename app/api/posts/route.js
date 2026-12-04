@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
-import { getAuth } from "firebase-admin/auth";
 import { v2 as cloudinary } from "cloudinary";
 import { FieldValue } from "firebase-admin/firestore";
 
-import { adminDb } from "../../../lib/firebaseAdmin";
+import { adminDb, adminAuth } from "../../../lib/firebaseAdmin";
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -37,6 +36,7 @@ function uploadToCloudinary(buffer) {
 
 export async function POST(request) {
   try {
+    // 1. Verify Bearer token from client
     const authHeader = request.headers.get("authorization") || "";
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     const idToken = match?.[1];
@@ -48,22 +48,26 @@ export async function POST(request) {
       );
     }
 
-    const decodedToken = await getAuth().verifyIdToken(idToken);
+    const decodedToken = await adminAuth.verifyIdToken(idToken);
     const uid = decodedToken.uid;
 
+    // 2. Fetch optional profile data from Firestore
     const userSnap = await adminDb.collection("users").doc(uid).get();
     const userData = userSnap.exists ? userSnap.data() : {};
 
-    const username =
+    const username = String(
       userData.username ||
-      userData.name ||
-      decodedToken.name ||
-      decodedToken.email?.split("@")[0] ||
-      "Anonymous";
+        userData.name ||
+        decodedToken.name ||
+        decodedToken.email?.split("@")[0] ||
+        "Anonymous"
+    );
 
-    const profileImg =
-      userData.profileImage || decodedToken.picture || "";
+    const profileImg = String(
+      userData.profileImage || decodedToken.picture || ""
+    );
 
+    // 3. Parse and validate multipart form data
     const formData = await request.formData();
     const file = formData.get("image");
     const caption = formData.get("caption") || "";
@@ -89,15 +93,21 @@ export async function POST(request) {
       );
     }
 
+    // 4. Upload image buffer to Cloudinary
     const buffer = Buffer.from(await file.arrayBuffer());
     const uploadedImage = await uploadToCloudinary(buffer);
 
+    if (!uploadedImage?.secure_url) {
+      throw new Error("Cloudinary upload succeeded without a secure_url.");
+    }
+
+    // 5. Save post document in Firestore
     const postRef = await adminDb.collection("posts").add({
       caption: String(caption).trim(),
-      image: uploadedImage.secure_url,
+      image: String(uploadedImage.secure_url),
       username,
       profileImg,
-      userId: uid,
+      userId: String(uid),
       timestamp: FieldValue.serverTimestamp(),
     });
 
@@ -124,7 +134,8 @@ export async function POST(request) {
     return NextResponse.json(
       {
         success: false,
-        error: "Unable to share post. Check the server terminal.",
+        error: error?.message || "Unable to share post. Check the server terminal.",
+        code: error?.code || null,
       },
       { status: 500 }
     );
