@@ -28,12 +28,15 @@ import {
   onSnapshot,
   query,
   orderBy,
+  doc,
+  setDoc,
+  deleteDoc,
 } from "firebase/firestore";
 
 import { db } from "../firebase";
 import Moment from "react-moment";
 
-/* Action Pill Component */
+/* ACTION PILL COMPONENT */
 function ActionPill({
   icon,
   label,
@@ -41,19 +44,22 @@ function ActionPill({
   active,
   activeClass,
   onClick,
+  disabled,
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       aria-pressed={active}
-      className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-medium transition active:scale-95 ${
+      className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium transition active:scale-95 disabled:opacity-60 ${
         active
           ? activeClass
           : "bg-slate-100 text-slate-700 hover:bg-slate-200/70"
       }`}
     >
       <span className="h-5 w-5">{icon}</span>
+
       <span>{label}</span>
 
       {count > 0 && (
@@ -77,6 +83,15 @@ export default function Post({
 }) {
   const { data: session } = useSession();
 
+  const router = useRouter();
+  const commentRef = useRef(null);
+
+  // USER ID
+  const userId =
+    session?.user?.id ||
+    session?.user?.email;
+
+  // LOCAL STATES
   const [related, setRelated] = useState(false);
   const [supported, setSupported] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -84,39 +99,142 @@ export default function Post({
   const [comment, setComment] = useState("");
   const [comments, setComments] = useState([]);
 
-  const commentRef = useRef(null);
-  const router = useRouter();
+  const [relateCount, setRelateCount] = useState(relates);
+  const [supportCount, setSupportCount] = useState(supports);
 
-  /* Fetch Comments From Firestore */
+  const [loading, setLoading] = useState({
+    relates: false,
+    supports: false,
+    saves: false,
+  });
+
+  // FIRESTORE USER DOCUMENT ID
+  const userDocId = userId
+    ? encodeURIComponent(userId)
+    : null;
+
+  /* REAL-TIME FIRESTORE LISTENERS */
   useEffect(() => {
     if (!id) return;
 
-    const commentsRef = collection(
-      db,
-      "posts",
-      id,
-      "comments"
-    );
+    const postRef = collection(db, "posts", id, "comments");
 
-    const commentsQuery = query(
-      commentsRef,
-      orderBy("timestamp", "desc")
-    );
-
-    const unsubscribe = onSnapshot(
-      commentsQuery,
+    const unsubscribeComments = onSnapshot(
+      query(postRef, orderBy("timestamp", "desc")),
       (snapshot) => {
         setComments(snapshot.docs);
       },
       (error) => {
-        console.error("Error fetching comments:", error);
+        console.error("Comments error:", error);
       }
     );
 
-    return () => unsubscribe();
-  }, [id]);
+    const relatesRef = collection(db, "posts", id, "relates");
 
-  /* Send Comment */
+    const unsubscribeRelates = onSnapshot(
+      relatesRef,
+      (snapshot) => {
+        setRelateCount(snapshot.size);
+
+        if (userDocId) {
+          setRelated(snapshot.docs.some(
+            (item) => item.id === userDocId
+          ));
+        } else {
+          setRelated(false);
+        }
+      },
+      (error) => console.error("Relates error:", error)
+    );
+
+    const supportsRef = collection(db, "posts", id, "supports");
+
+    const unsubscribeSupports = onSnapshot(
+      supportsRef,
+      (snapshot) => {
+        setSupportCount(snapshot.size);
+
+        if (userDocId) {
+          setSupported(snapshot.docs.some(
+            (item) => item.id === userDocId
+          ));
+        } else {
+          setSupported(false);
+        }
+      },
+      (error) => console.error("Supports error:", error)
+    );
+
+    const savesRef = collection(db, "posts", id, "saves");
+
+    const unsubscribeSaves = onSnapshot(
+      savesRef,
+      (snapshot) => {
+        if (userDocId) {
+          setSaved(snapshot.docs.some(
+            (item) => item.id === userDocId
+          ));
+        } else {
+          setSaved(false);
+        }
+      },
+      (error) => console.error("Saves error:", error)
+    );
+
+    return () => {
+      unsubscribeComments();
+      unsubscribeRelates();
+      unsubscribeSupports();
+      unsubscribeSaves();
+    };
+  }, [id, userDocId]);
+
+  /* TOGGLE RELATE, SUPPORT AND SAVE */
+  async function toggleAction(type, active) {
+    if (!id || !userDocId || !session?.user) {
+      console.error("Please sign in to interact with posts.");
+      return;
+    }
+
+    if (loading[type]) return;
+
+    setLoading((prev) => ({
+      ...prev,
+      [type]: true,
+    }));
+
+    try {
+      const actionRef = doc(
+        db,
+        "posts",
+        id,
+        type,
+        userDocId
+      );
+
+      if (active) {
+        await deleteDoc(actionRef);
+      } else {
+        await setDoc(actionRef, {
+          userId,
+          username:
+            session.user.username ||
+            session.user.name ||
+            "Anonymous",
+          timestamp: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      console.error(`Failed to update ${type}:`, error);
+    } finally {
+      setLoading((prev) => ({
+        ...prev,
+        [type]: false,
+      }));
+    }
+  }
+
+  /* SEND COMMENT */
   async function sendComment(e) {
     e.preventDefault();
 
@@ -131,20 +249,17 @@ export default function Post({
         collection(db, "posts", id, "comments"),
         {
           comment: commentToSend,
-
           username:
             session.user.username ||
             session.user.name ||
             "Anonymous",
-
           userImage:
             session.user.image || "/image/logo.png",
-
           timestamp: serverTimestamp(),
         }
       );
-    } catch (err) {
-      console.error("Failed to post comment:", err);
+    } catch (error) {
+      console.error("Failed to post comment:", error);
       setComment(commentToSend);
     }
   }
@@ -205,12 +320,12 @@ export default function Post({
             Comments ({comments.length})
           </p>
 
-          {comments.map((comment) => {
-            const data = comment.data();
+          {comments.map((item) => {
+            const data = item.data();
 
             return (
               <div
-                key={comment.id}
+                key={item.id}
                 className="mb-3 flex items-start gap-2"
               >
                 <img
@@ -241,7 +356,6 @@ export default function Post({
               </div>
             );
           })}
-
         </div>
       )}
 
@@ -260,10 +374,11 @@ export default function Post({
                 )
               }
               label="Relate"
-              count={relates + (related ? 1 : 0)}
+              count={relateCount}
               active={related}
               activeClass="bg-rose-100 text-rose-700"
-              onClick={() => setRelated(!related)}
+              disabled={loading.relates}
+              onClick={() => toggleAction("relates", related)}
             />
 
             {/* SUPPORT */}
@@ -276,10 +391,11 @@ export default function Post({
                 )
               }
               label="Support"
-              count={supports + (supported ? 1 : 0)}
+              count={supportCount}
               active={supported}
               activeClass="bg-teal-100 text-teal-800"
-              onClick={() => setSupported(!supported)}
+              disabled={loading.supports}
+              onClick={() => toggleAction("supports", supported)}
             />
 
             {/* REFLECT */}
@@ -288,7 +404,7 @@ export default function Post({
                 <ChatBubbleOvalLeftEllipsisIcon className="h-5 w-5" />
               }
               label="Reflect"
-              count={reflections}
+              count={comments.length}
               active={false}
               activeClass=""
               onClick={() => commentRef.current?.focus()}
@@ -299,11 +415,12 @@ export default function Post({
               type="button"
               aria-label={saved ? "Remove from saved" : "Save story"}
               aria-pressed={saved}
-              onClick={() => setSaved(!saved)}
-              className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-indigo-950 transition hover:bg-slate-100 active:scale-95"
+              disabled={loading.saves}
+              onClick={() => toggleAction("saves", saved)}
+              className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-indigo-950 transition hover:bg-slate-100 active:scale-95 disabled:opacity-60"
             >
               {saved ? (
-                <BookmarkSolid className="h-6 w-6" />
+                <BookmarkSolid className="h-6 w-6 text-indigo-950" />
               ) : (
                 <BookmarkIcon className="h-6 w-6" />
               )}
@@ -316,7 +433,7 @@ export default function Post({
             onSubmit={sendComment}
             className="mx-3 mb-3 flex items-center gap-2 rounded-full bg-[#F3F4FA] pl-3 pr-1.5"
           >
-            <FaceSmileIcon className="h-6 w-6 shrink-0 cursor-pointer text-slate-400" />
+            <FaceSmileIcon className="h-6 w-6 shrink-0 text-slate-400" />
 
             <input
               value={comment}
@@ -334,7 +451,6 @@ export default function Post({
             >
               Post
             </button>
-
           </form>
         </>
       )}
