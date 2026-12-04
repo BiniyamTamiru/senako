@@ -8,7 +8,7 @@ import {
   orderBy,
   query,
 } from "firebase/firestore";
-import { db } from "../firebase";
+import { db } from "@/firebase";
 
 export default function Posts() {
   const [posts, setPosts] = useState([]);
@@ -16,8 +16,6 @@ export default function Posts() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    console.log("Firebase Project:", db.app.options.projectId);
-
     const postsQuery = query(
       collection(db, "posts"),
       orderBy("timestamp", "desc")
@@ -26,21 +24,18 @@ export default function Posts() {
     const unsubscribe = onSnapshot(
       postsQuery,
       (snapshot) => {
-        console.log("Posts fetched:", snapshot.size);
-
         setPosts(
-          snapshot.docs.map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
+          snapshot.docs.map((docSnap) => ({
+            id: docSnap.id,
+            ...docSnap.data(),
           }))
         );
-
         setLoading(false);
         setError("");
       },
-      (error) => {
-        console.error("Firestore error:", error);
-        setError(error.message);
+      (err) => {
+        console.error("Firestore error:", err);
+        setError(err.message);
         setLoading(false);
       }
     );
@@ -64,7 +59,14 @@ export default function Posts() {
     );
   }
 
- 
+  if (posts.length === 0) {
+    return (
+      <div className="rounded-3xl bg-white p-8 text-center text-slate-500 ring-1 ring-indigo-950/5">
+        No stories shared yet. Be the first to post!
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {posts.map((post) => (

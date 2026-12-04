@@ -1,4 +1,5 @@
 import { initializeApp, getApp, getApps } from "firebase/app";
+import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
@@ -14,13 +15,9 @@ const firebaseConfig = {
 // Initialize Firebase
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// Initialize Firestore
+// Initialize Auth, Firestore, and Storage
+const auth = getAuth(app);
 const db = getFirestore(app);
-
-// Initialize Firebase Storage
 const storage = getStorage(app);
 
-console.log("Firebase initialized successfully!");
-console.log("Firebase Project ID:", app.options.projectId);
-
-export { app, db, storage };
+export { app, auth, db, storage };

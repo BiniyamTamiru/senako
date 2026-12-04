@@ -1,37 +1,110 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  GoogleAuthProvider,
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+} from "firebase/auth";
+import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import Header from "@/components/Header";
-import { signIn, getProviders } from "next-auth/react";
+import { auth, db } from "@/firebase";
 
 export default function SignIn() {
-  const [providers, setProviders] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    const fetchProviders = async () => {
-      const availableProviders = await getProviders();
-      setProviders(availableProviders);
-    };
+    let active = true;
 
-    fetchProviders();
+    async function syncUserAndRedirect(user) {
+      try {
+        const docRef = doc(db, "users", user.uid);
+        const docSnap = await getDoc(docRef);
+
+        if (!docSnap.exists()) {
+          await setDoc(docRef, {
+            name: user.displayName || "Senako User",
+            email: user.email || "",
+            profileImage: user.photoURL || "",
+            createdAt: serverTimestamp(),
+            uid: user.uid,
+            username: (
+              user.displayName ||
+              user.email?.split("@")[0] ||
+              "user"
+            )
+              .replace(/\s+/g, "")
+              .toLowerCase(),
+          });
+        }
+      } catch (err) {
+        console.error("User doc sync error:", err);
+      } finally {
+        if (active) {
+          window.location.href = "/";
+        }
+      }
+    }
+
+    getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      console.error("Redirect result error:", err);
+      setLoading(false);
+    });
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
+      if (user) {
+        syncUserAndRedirect(user);
+      } else {
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
+
+  async function onGoogleClick() {
+    setLoading(true);
+    setError("");
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+
+    try {
+      await signInWithPopup(auth, provider);
+      // onAuthStateChanged above handles syncing /users/{uid} and navigating to "/"
+    } catch (err) {
+      if (err?.code === "auth/popup-blocked") {
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+      if (err?.code === "auth/popup-closed-by-user") {
+        setError("Sign-in window was closed. Please try again.");
+      } else {
+        console.error("Google sign-in error:", err);
+        setError(err?.message || "Failed to sign in with Google.");
+      }
+      setLoading(false);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
       <Header />
-
       <div className="flex flex-col lg:flex-row items-center justify-center gap-10 mt-20 px-6">
-
-        {/* Sign In Illustration */}
         <img
           className="w-full max-w-[650px] h-auto object-contain"
           src="/image/signin.png"
           alt="Join the Senako community"
         />
 
-        {/* Authentication Providers */}
         <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
-
           <div className="flex justify-center mb-6">
             <img
               src="/image/logo.png"
@@ -48,35 +121,22 @@ export default function SignIn() {
             Share your story with the Senako community.
           </p>
 
-          <div className="space-y-4">
-            {providers &&
-              Object.values(providers)
-                .filter((provider) => provider.id !== "credentials")
-                .map((provider) => (
-                  <button
-                    key={provider.id}
-                    onClick={() =>
-                      signIn(provider.id, {
-                        callbackUrl: "/",
-                      })
-                    }
-                    className="cursor-pointer bg-red-400 rounded-lg p-3 text-white hover:bg-red-500 w-full flex items-center justify-center gap-3 rounded-xl border border-gray-200 py-3 font-semibold text-gray-700 transition hover:bg-purple-50 hover:border-purple-400"
-                  >
-                    <span>Continue with {provider.name}</span>
-                  </button>
-                ))}
-          </div>
-
-          {!providers && (
-            <p className="text-center text-gray-400">
-              Loading providers...
-            </p>
+          {error && (
+            <p className="text-center text-sm text-red-500 mb-4">{error}</p>
           )}
 
-          <p className="text-center text-sm text-gray-400 mt-8">
-            By continuing, you agree to Senako's Terms and Privacy Policy.
-          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onGoogleClick}
+            className="cursor-pointer w-full flex items-center justify-center gap-3 rounded-xl bg-red-500 py-3 px-4 font-semibold text-white transition hover:bg-red-600 disabled:opacity-50"
+          >
+            <span>{loading ? "Signing in..." : "Continue with Google"}</span>
+          </button>
 
+          <p className="text-center text-sm text-gray-400 mt-8">
+            By continuing, you agree to Senako&apos;s Terms and Privacy Policy.
+          </p>
         </div>
       </div>
     </div>

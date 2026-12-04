@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { randomUUID } from "crypto";
+import { getAuth } from "firebase-admin/auth";
 import { v2 as cloudinary } from "cloudinary";
 import { FieldValue } from "firebase-admin/firestore";
 
-import { authOptions } from "../../../lib/authOptions";
 import { adminDb } from "../../../lib/firebaseAdmin";
 
 cloudinary.config({
@@ -22,32 +20,50 @@ const allowedTypes = [
 
 function uploadToCloudinary(buffer) {
   return new Promise((resolve, reject) => {
-    cloudinary.uploader.upload_stream(
-      {
-        folder: "senako/posts",
-        resource_type: "image",
-      },
-      (error, result) => {
-        if (error) return reject(error);
-        resolve(result);
-      }
-    ).end(buffer);
+    cloudinary.uploader
+      .upload_stream(
+        {
+          folder: "senako/posts",
+          resource_type: "image",
+        },
+        (error, result) => {
+          if (error) return reject(error);
+          resolve(result);
+        }
+      )
+      .end(buffer);
   });
 }
 
 export async function POST(request) {
   try {
-    // Verify login
-    const session = await getServerSession(authOptions);
+    const authHeader = request.headers.get("authorization") || "";
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    const idToken = match?.[1];
 
-    if (!session?.user?.id) {
+    if (!idToken) {
       return NextResponse.json(
         { success: false, error: "Please sign in first." },
         { status: 401 }
       );
     }
 
-    // Get form data
+    const decodedToken = await getAuth().verifyIdToken(idToken);
+    const uid = decodedToken.uid;
+
+    const userSnap = await adminDb.collection("users").doc(uid).get();
+    const userData = userSnap.exists ? userSnap.data() : {};
+
+    const username =
+      userData.username ||
+      userData.name ||
+      decodedToken.name ||
+      decodedToken.email?.split("@")[0] ||
+      "Anonymous";
+
+    const profileImg =
+      userData.profileImage || decodedToken.picture || "";
+
     const formData = await request.formData();
     const file = formData.get("image");
     const caption = formData.get("caption") || "";
@@ -73,17 +89,15 @@ export async function POST(request) {
       );
     }
 
-    // Upload image to Cloudinary
     const buffer = Buffer.from(await file.arrayBuffer());
     const uploadedImage = await uploadToCloudinary(buffer);
 
-    // Save post to Firestore
     const postRef = await adminDb.collection("posts").add({
       caption: String(caption).trim(),
       image: uploadedImage.secure_url,
-      username: session.user.name || "Anonymous",
-      profileImg: session.user.image || "",
-      userId: session.user.id,
+      username,
+      profileImg,
+      userId: uid,
       timestamp: FieldValue.serverTimestamp(),
     });
 
@@ -93,9 +107,19 @@ export async function POST(request) {
       postId: postRef.id,
       image: uploadedImage.secure_url,
     });
-
   } catch (error) {
     console.error("Post creation error:", error);
+
+    if (
+      error?.code === "auth/id-token-expired" ||
+      error?.code === "auth/argument-error" ||
+      error?.code?.startsWith("auth/")
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Session expired. Please sign in again." },
+        { status: 401 }
+      );
+    }
 
     return NextResponse.json(
       {

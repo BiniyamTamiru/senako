@@ -1,15 +1,15 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Modal from "react-modal";
+import { onAuthStateChanged } from "firebase/auth";
 import { useModalStore } from "../store/modalStore";
+import { auth } from "@/firebase";
 
 import {
   XMarkIcon,
   PhotoIcon,
 } from "@heroicons/react/24/outline";
-
-import { useSession } from "next-auth/react";
 
 export default function UploadModal() {
   const open = useModalStore((state) => state.isOpen);
@@ -17,12 +17,18 @@ export default function UploadModal() {
 
   const filePickerRef = useRef(null);
 
+  const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [caption, setCaption] = useState("");
 
-  const { data: session } = useSession();
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Select image
   const handleFileChange = (e) => {
@@ -89,7 +95,7 @@ export default function UploadModal() {
       return;
     }
 
-    if (!session?.user) {
+    if (!currentUser) {
       alert("Please sign in to share a post.");
       return;
     }
@@ -97,15 +103,21 @@ export default function UploadModal() {
     try {
       setLoading(true);
 
+      const idToken = await currentUser.getIdToken();
+
       // Prepare form data
       const formData = new FormData();
 
       formData.append("image", selectedFile);
       formData.append("caption", caption.trim());
+      formData.append("userId", currentUser.uid);
 
       // Send request to Next.js API
       const response = await fetch("/api/posts", {
         method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
         body: formData,
       });
 

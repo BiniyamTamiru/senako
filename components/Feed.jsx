@@ -1,18 +1,27 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "@/firebase";
 import Stories from "./Stories";
 import Posts from "./posts";
 import MinProfile from "./miniProfile";
 import Suggestion from "./Suggestion";
-import { useSession } from "next-auth/react";
 
 export default function Feed() {
-  const { data: session } = useSession();
+  const [currentUser, setCurrentUser] = useState(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+    });
+    return () => unsubscribe();
+  }, []);
 
   return (
     <main
       className={
-        session
+        currentUser
           ? "mx-auto grid grid-cols-1 bg-[#F3F4FA] px-3 pb-24 pt-3 sm:px-4 md:max-w-6xl md:grid-cols-3 md:gap-6"
           : "mx-auto grid grid-cols-1 bg-[#F3F4FA] px-3 pb-24 pt-3 sm:px-4 md:max-w-6xl md:grid-cols-3 md:gap-6"
       }

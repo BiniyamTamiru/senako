@@ -1,19 +1,36 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   MagnifyingGlassIcon,
   PlusCircleIcon,
 } from "@heroicons/react/24/outline";
 import { HomeIcon } from "@heroicons/react/24/solid";
-import { useSession, signIn, signOut } from "next-auth/react";
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import { auth } from "@/firebase";
 import { useModalStore } from "../store/modalStore";
 
 export default function Header() {
   const router = useRouter();
-  const { data: session } = useSession();
+  const [currentUser, setCurrentUser] = useState(null);
   const openModal = useModalStore((state) => state.openModal);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  async function handleSignOut() {
+    try {
+      await signOut(auth);
+      router.push("/auth/signin");
+    } catch (error) {
+      console.error("Error signing out:", error);
+    }
+  }
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-md">
@@ -60,7 +77,7 @@ export default function Header() {
           </button>
 
           {/* Create Post / Sign In */}
-          {session ? (
+          {currentUser ? (
             <button
               type="button"
               aria-label="Create post"
@@ -72,7 +89,7 @@ export default function Header() {
           ) : (
             <button
               type="button"
-              onClick={() => signIn()}
+              onClick={() => router.push("/auth/signin")}
               className="rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
             >
               Sign In
@@ -80,16 +97,17 @@ export default function Header() {
           )}
 
           {/* Profile / Sign Out */}
-          {session && (
+          {currentUser && (
             <button
               type="button"
               aria-label="Sign out"
-              onClick={() => signOut()}
+              onClick={handleSignOut}
               className="rounded-full p-0.5 transition hover:scale-105"
             >
               <img
-                src={session.user?.image || "/image/logo.png"}
+                src={currentUser.photoURL || "/image/logo.png"}
                 alt="Profile"
+                referrerPolicy="no-referrer"
                 className="h-8 w-8 cursor-pointer rounded-full border border-gray-200 object-cover sm:h-9 sm:w-9"
               />
             </button>

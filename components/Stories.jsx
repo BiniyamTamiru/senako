@@ -1,43 +1,55 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
 import minifaker from "minifaker";
 import "minifaker/locales/en";
 import Story from "./Story";
-import { useSession } from "next-auth/react";
+import { auth } from "@/firebase";
 
 export default function Stories() {
-    const { data: session } = useSession();
-    const [storyUsers, setStoryUsers] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [storyUsers, setStoryUsers] = useState([]);
 
-    useEffect(() => {
-        const storyUsers = minifaker.array(20, (i) => ({
-            id: i,
-            username: minifaker.username({ locale: "en" }),
-            img: `https://i.pravatar.cc/150?img=${Math.ceil(Math.random() * 70)}`,
-        }));
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+    });
+    return () => unsubscribe();
+  }, []);
 
-        setStoryUsers(storyUsers);
-        console.log(storyUsers);
-    }, []);
+  useEffect(() => {
+    const generatedUsers = minifaker.array(20, (i) => ({
+      id: i,
+      username: minifaker.username({ locale: "en" }),
+      img: `https://i.pravatar.cc/150?img=${Math.ceil(Math.random() * 70)}`,
+    }));
 
-    return (
-        <div className="-mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 scrollbar-none sm:mx-0 sm:px-0">
-            {session && (
-                <Story
-                    key={session.user.id}
-                    username={session.user.username}
-                    img={session.user.image}
-                    isUser={true}
-                />
-            )}
-            {storyUsers.map((user) => (
-                <Story
-                    key={user.id}
-                    username={user.username}
-                    img={user.img}
-                />
-            ))}
-        </div>
-    );
+    setStoryUsers(generatedUsers);
+  }, []);
+
+  const currentUsername =
+    currentUser?.displayName?.split(" ")[0]?.toLowerCase() ||
+    currentUser?.email?.split("@")[0] ||
+    "user";
+
+  return (
+    <div className="-mx-3 flex snap-x gap-3 overflow-x-auto px-3 pb-3 pt-1 scrollbar-none sm:mx-0 sm:px-0">
+      {currentUser && (
+        <Story
+          key={currentUser.uid}
+          username={currentUsername}
+          img={currentUser.photoURL || "/default-profile.png"}
+          isUser={true}
+        />
+      )}
+      {storyUsers.map((user) => (
+        <Story
+          key={user.id}
+          username={user.username}
+          img={user.img}
+        />
+      ))}
+    </div>
+  );
 }

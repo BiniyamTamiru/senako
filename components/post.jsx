@@ -17,8 +17,7 @@ import {
   BookmarkIcon as BookmarkSolid,
 } from "@heroicons/react/24/solid";
 
-import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { onAuthStateChanged } from "firebase/auth";
 
 import {
   addDoc,
@@ -28,15 +27,14 @@ import {
   query,
   orderBy,
   doc,
+  getDoc,
   setDoc,
   deleteDoc,
 } from "firebase/firestore";
- 
 
-import { db } from "../firebase";
+import { auth, db } from "@/firebase";
 import Moment from "react-moment";
 
-/* ACTION PILL COMPONENT */
 function ActionPill({
   icon,
   label,
@@ -59,13 +57,9 @@ function ActionPill({
       }`}
     >
       <span className="h-5 w-5">{icon}</span>
-
       <span>{label}</span>
-
       {count > 0 && (
-        <span className="tabular-nums opacity-70">
-          {count}
-        </span>
+        <span className="tabular-nums opacity-70">{count}</span>
       )}
     </button>
   );
@@ -79,19 +73,12 @@ export default function Post({
   profileImg,
   relates = 0,
   supports = 0,
-  reflections = 0,
 }) {
-  const { data: session } = useSession();
-
-  const router = useRouter();
   const commentRef = useRef(null);
 
-  // USER ID
-  const userId =
-    session?.user?.id ||
-    session?.user?.email;
+  const [currentUser, setCurrentUser] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
 
-  // LOCAL STATES
   const [related, setRelated] = useState(false);
   const [supported, setSupported] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -108,19 +95,49 @@ export default function Post({
     saves: false,
   });
 
-  // FIRESTORE USER DOCUMENT ID
-  const userDocId = userId
-    ? encodeURIComponent(userId)
-    : null;
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      setCurrentUser(user);
 
-  /* REAL-TIME FIRESTORE LISTENERS */
+      if (!user) {
+        setUserProfile(null);
+        return;
+      }
+
+      try {
+        const snap = await getDoc(doc(db, "users", user.uid));
+        if (snap.exists()) {
+          setUserProfile(snap.data());
+        }
+      } catch (err) {
+        console.error("Failed to load user profile:", err);
+      }
+    });
+
+    return () => unsubscribeAuth();
+  }, []);
+
+  const uid = currentUser?.uid || null;
+  const actorUsername =
+    userProfile?.username ||
+    currentUser?.displayName ||
+    currentUser?.email?.split("@")[0] ||
+    "Anonymous";
+  const actorImage =
+    userProfile?.profileImage ||
+    currentUser?.photoURL ||
+    "/image/logo.png";
+
   useEffect(() => {
     if (!id) return;
 
-    const postRef = collection(db, "posts", id, "comments");
+    const commentsQuery = query(
+      collection(db, "posts", id, "comments"),
+      orderBy("timestamp", "desc")
+    );
 
     const unsubscribeComments = onSnapshot(
-      query(postRef, orderBy("timestamp", "desc")),
+      commentsQuery,
       (snapshot) => {
         setComments(snapshot.docs);
       },
@@ -129,135 +146,93 @@ export default function Post({
       }
     );
 
-    const relatesRef = collection(db, "posts", id, "relates");
-
     const unsubscribeRelates = onSnapshot(
-      relatesRef,
+      collection(db, "posts", id, "relates"),
       (snapshot) => {
         setRelateCount(snapshot.size);
-
-        if (userDocId) {
-          setRelated(snapshot.docs.some(
-            (item) => item.id === userDocId
-          ));
-        } else {
-          setRelated(false);
-        }
+        setRelated(uid ? snapshot.docs.some((item) => item.id === uid) : false);
       },
       (error) => console.error("Relates error:", error)
     );
 
-    const supportsRef = collection(db, "posts", id, "supports");
-
     const unsubscribeSupports = onSnapshot(
-      supportsRef,
+      collection(db, "posts", id, "supports"),
       (snapshot) => {
         setSupportCount(snapshot.size);
-
-        if (userDocId) {
-          setSupported(snapshot.docs.some(
-            (item) => item.id === userDocId
-          ));
-        } else {
-          setSupported(false);
-        }
+        setSupported(uid ? snapshot.docs.some((item) => item.id === uid) : false);
       },
       (error) => console.error("Supports error:", error)
-    );
-
-    const savesRef = collection(db, "posts", id, "saves");
-
-    const unsubscribeSaves = onSnapshot(
-      savesRef,
-      (snapshot) => {
-        if (userDocId) {
-          setSaved(snapshot.docs.some(
-            (item) => item.id === userDocId
-          ));
-        } else {
-          setSaved(false);
-        }
-      },
-      (error) => console.error("Saves error:", error)
     );
 
     return () => {
       unsubscribeComments();
       unsubscribeRelates();
       unsubscribeSupports();
-      unsubscribeSaves();
     };
-  }, [id, userDocId]);
+  }, [id, uid]);
 
-  /* TOGGLE RELATE, SUPPORT AND SAVE */
-  async function toggleAction(type, active) {
-    if (!id || !userDocId || !session?.user) {
-      console.error("Please sign in to interact with posts.");
+  useEffect(() => {
+    if (!id || !uid) {
+      setSaved(false);
       return;
     }
 
+    const saveDocRef = doc(db, "posts", id, "saves", uid);
+
+    const unsubscribeSave = onSnapshot(
+      saveDocRef,
+      (docSnap) => {
+        setSaved(docSnap.exists());
+      },
+      (error) => {
+        console.error("Saves error:", error);
+      }
+    );
+
+    return () => unsubscribeSave();
+  }, [id, uid]);
+
+  async function toggleAction(type, active) {
+    if (!id || !uid || !currentUser) return;
     if (loading[type]) return;
 
-    setLoading((prev) => ({
-      ...prev,
-      [type]: true,
-    }));
+    setLoading((prev) => ({ ...prev, [type]: true }));
 
     try {
-      const actionRef = doc(
-        db,
-        "posts",
-        id,
-        type,
-        userDocId
-      );
+      const actionRef = doc(db, "posts", id, type, uid);
 
       if (active) {
         await deleteDoc(actionRef);
       } else {
         await setDoc(actionRef, {
-          userId,
-          username:
-            session.user.username ||
-            session.user.name ||
-            "Anonymous",
+          userId: uid,
+          username: actorUsername,
           timestamp: serverTimestamp(),
         });
       }
     } catch (error) {
       console.error(`Failed to update ${type}:`, error);
     } finally {
-      setLoading((prev) => ({
-        ...prev,
-        [type]: false,
-      }));
+      setLoading((prev) => ({ ...prev, [type]: false }));
     }
   }
 
-  /* SEND COMMENT */
   async function sendComment(e) {
     e.preventDefault();
 
     const commentToSend = comment.trim();
-
-    if (!commentToSend || !id || !session?.user) return;
+    if (!commentToSend || !id || !uid || !currentUser) return;
 
     setComment("");
 
     try {
-      await addDoc(
-        collection(db, "posts", id, "comments"),
-        {
-          comment: commentToSend,
-          username:
-            session.user.username ||
-            session.user.name ||
-            "Anonymous",
-          userImage:
-            session.user.image || "/image/logo.png",
-          timestamp: serverTimestamp(),
-        }
-      );
+      await addDoc(collection(db, "posts", id, "comments"), {
+        comment: commentToSend,
+        userId: uid,
+        username: actorUsername,
+        userImage: actorImage,
+        timestamp: serverTimestamp(),
+      });
     } catch (error) {
       console.error("Failed to post comment:", error);
       setComment(commentToSend);
@@ -266,24 +241,20 @@ export default function Post({
 
   return (
     <article className="overflow-hidden rounded-3xl bg-white shadow-[0_10px_30px_-18px_rgba(30,27,75,0.35)] ring-1 ring-indigo-950/5">
-
       {/* POST HEADER */}
       <div className="flex items-center gap-3 px-4 pb-1 pt-4">
-
         <img
           src={profileImg || "/image/logo.png"}
-          alt={username}
+          alt={username || "User"}
+          referrerPolicy="no-referrer"
           className="h-11 w-11 rounded-full border border-indigo-100 object-cover"
         />
 
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-semibold text-indigo-950">
-            {username}
+            {username || "Anonymous"}
           </p>
-
-          <p className="text-xs text-slate-500">
-            shared a story
-          </p>
+          <p className="text-xs text-slate-500">shared a story</p>
         </div>
 
         <button
@@ -305,10 +276,9 @@ export default function Post({
         <div className="px-3">
           <div className="aspect-[4/5] max-h-[540px] w-full overflow-hidden rounded-2xl bg-slate-950">
             <img
-              className="h-full w-full cursor-pointer object-cover object-center"
+              className="h-full w-full object-cover object-center"
               src={image}
-              alt={`Photo shared by ${username}`}
-              onClick={() => router.push("/")}
+              alt={`Photo shared by ${username || "User"}`}
             />
           </div>
         </div>
@@ -317,7 +287,6 @@ export default function Post({
       {/* COMMENTS BELOW PHOTO */}
       {comments.length > 0 && (
         <div className="mx-5 mt-4 max-h-40 overflow-y-auto scrollbar-none">
-
           <p className="mb-3 text-sm font-semibold text-indigo-950">
             Comments ({comments.length})
           </p>
@@ -326,34 +295,26 @@ export default function Post({
             const data = item.data();
 
             return (
-              <div
-                key={item.id}
-                className="mb-3 flex items-start gap-2"
-              >
+              <div key={item.id} className="mb-3 flex items-start gap-2">
                 <img
                   src={data.userImage || "/image/logo.png"}
                   alt={data.username || "User"}
+                  referrerPolicy="no-referrer"
                   className="h-8 w-8 shrink-0 rounded-full object-cover"
                 />
 
                 <div className="min-w-0 flex-1 rounded-2xl bg-slate-50 px-3 py-2">
-
                   <p className="text-sm font-semibold text-indigo-950">
                     {data.username || "Anonymous"}
                   </p>
-
                   <p className="break-words text-sm text-slate-700">
                     {data.comment}
                   </p>
-
                   {data.timestamp && (
                     <p className="mt-1 text-xs text-slate-400">
-                      <Moment fromNow>
-                        {data.timestamp.toDate()}
-                      </Moment>
+                      <Moment fromNow>{data.timestamp.toDate()}</Moment>
                     </p>
                   )}
-
                 </div>
               </div>
             );
@@ -362,11 +323,9 @@ export default function Post({
       )}
 
       {/* ACTION BUTTONS */}
-      {session && (
+      {currentUser && (
         <>
           <div className="flex items-center gap-2 overflow-x-auto px-4 pb-3 pt-4 scrollbar-none">
-
-            {/* RELATE */}
             <ActionPill
               icon={
                 related ? (
@@ -383,7 +342,6 @@ export default function Post({
               onClick={() => toggleAction("relates", related)}
             />
 
-            {/* SUPPORT */}
             <ActionPill
               icon={
                 supported ? (
@@ -400,7 +358,6 @@ export default function Post({
               onClick={() => toggleAction("supports", supported)}
             />
 
-            {/* REFLECT */}
             <ActionPill
               icon={
                 <ChatBubbleOvalLeftEllipsisIcon className="h-5 w-5" />
@@ -412,7 +369,6 @@ export default function Post({
               onClick={() => commentRef.current?.focus()}
             />
 
-            {/* SAVE */}
             <button
               type="button"
               aria-label={saved ? "Remove from saved" : "Save story"}
@@ -427,7 +383,6 @@ export default function Post({
                 <BookmarkIcon className="h-6 w-6" />
               )}
             </button>
-
           </div>
 
           {/* COMMENT INPUT */}
@@ -456,7 +411,6 @@ export default function Post({
           </form>
         </>
       )}
-
     </article>
   );
 }
