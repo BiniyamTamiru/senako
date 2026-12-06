@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 
 import {
   EllipsisHorizontalIcon,
@@ -9,6 +10,8 @@ import {
   ChatBubbleOvalLeftEllipsisIcon,
   BookmarkIcon,
   FaceSmileIcon,
+  LinkIcon,
+  CheckIcon,
 } from "@heroicons/react/24/outline";
 
 import {
@@ -34,6 +37,7 @@ import {
 
 import { auth, db } from "@/firebase";
 import Moment from "react-moment";
+import UpdatePost from "./updatePost";
 
 function ActionPill({
   icon,
@@ -67,6 +71,7 @@ function ActionPill({
 
 export default function Post({
   id,
+  userId,
   image,
   username,
   caption,
@@ -74,6 +79,7 @@ export default function Post({
   relates = 0,
   supports = 0,
 }) {
+  const router = useRouter();
   const commentRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
@@ -88,6 +94,12 @@ export default function Post({
 
   const [relateCount, setRelateCount] = useState(relates);
   const [supportCount, setSupportCount] = useState(supports);
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [isTargeted, setIsTargeted] = useState(false);
 
   const [loading, setLoading] = useState({
     relates: false,
@@ -118,6 +130,8 @@ export default function Post({
   }, []);
 
   const uid = currentUser?.uid || null;
+  const isOwner = Boolean(uid && userId && uid === userId);
+
   const actorUsername =
     userProfile?.username ||
     currentUser?.displayName ||
@@ -127,6 +141,29 @@ export default function Post({
     userProfile?.profileImage ||
     currentUser?.photoURL ||
     "/image/logo.png";
+
+  function openUserProfile(targetId) {
+    if (!targetId) return;
+    if (uid && targetId === uid) {
+      router.push("/profile");
+    } else {
+      router.push(`/profile/${targetId}`);
+    }
+  }
+
+  useEffect(() => {
+    if (!id || typeof window === "undefined") return;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("post") === id) {
+      setIsTargeted(true);
+      const element = document.getElementById(`post-${id}`);
+      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+      const timer = setTimeout(() => setIsTargeted(false), 2500);
+      return () => clearTimeout(timer);
+    }
+  }, [id]);
 
   useEffect(() => {
     if (!id) return;
@@ -192,6 +229,53 @@ export default function Post({
     return () => unsubscribeSave();
   }, [id, uid]);
 
+  async function handleCopyLink() {
+    if (!id || typeof window === "undefined") return;
+
+    const postUrl = `${window.location.origin}/?post=${id}`;
+
+    try {
+      await navigator.clipboard.writeText(postUrl);
+      setCopied(true);
+      setTimeout(() => {
+        setCopied(false);
+        setMenuOpen(false);
+      }, 1200);
+    } catch {
+      const input = document.createElement("input");
+      input.value = postUrl;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      document.body.removeChild(input);
+      setCopied(true);
+      setTimeout(() => {
+        setCopied(false);
+        setMenuOpen(false);
+      }, 1200);
+    }
+  }
+
+  async function handleDeletePost() {
+    if (!id || !isOwner || deleting) return;
+
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this post?"
+    );
+    if (!confirmed) return;
+
+    try {
+      setDeleting(true);
+      setMenuOpen(false);
+      await deleteDoc(doc(db, "posts", id));
+    } catch (error) {
+      console.error("Failed to delete post:", error);
+      alert("Could not delete post. Please try again.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   async function toggleAction(type, active) {
     if (!id || !uid || !currentUser) return;
     if (loading[type]) return;
@@ -240,38 +324,100 @@ export default function Post({
   }
 
   return (
-    <article className="overflow-hidden rounded-3xl bg-white shadow-[0_10px_30px_-18px_rgba(30,27,75,0.35)] ring-1 ring-indigo-950/5">
-      {/* POST HEADER */}
+    <article
+      id={`post-${id}`}
+      className={`overflow-hidden rounded-3xl bg-white shadow-[0_10px_30px_-18px_rgba(30,27,75,0.35)] ring-1 transition ${
+        isTargeted ? "ring-2 ring-indigo-500" : "ring-indigo-950/5"
+      }`}
+    >
       <div className="flex items-center gap-3 px-4 pb-1 pt-4">
-        <img
-          src={profileImg || "/image/logo.png"}
-          alt={username || "User"}
-          referrerPolicy="no-referrer"
-          className="h-11 w-11 rounded-full border border-indigo-100 object-cover"
-        />
+        <div
+          onClick={() => openUserProfile(userId)}
+          className={`flex min-w-0 flex-1 items-center gap-3 ${
+            userId ? "cursor-pointer" : ""
+          }`}
+        >
+          <img
+            src={profileImg || "/image/logo.png"}
+            alt={username || "User"}
+            referrerPolicy="no-referrer"
+            className="h-11 w-11 shrink-0 rounded-full border border-indigo-100 object-cover"
+          />
 
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold text-indigo-950">
-            {username || "Anonymous"}
-          </p>
-          <p className="text-xs text-slate-500">shared a story</p>
+          <div className="min-w-0 flex-1">
+            <p
+              className={`truncate text-[15px] font-semibold text-indigo-950 ${
+                userId ? "hover:underline" : ""
+              }`}
+            >
+              {username || "Anonymous"}
+            </p>
+            <p className="text-xs text-slate-500">shared a story</p>
+          </div>
         </div>
 
-        <button
-          type="button"
-          aria-label="More options"
-          className="-mr-2 flex h-11 w-11 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100"
-        >
-          <EllipsisHorizontalIcon className="h-6 w-6" />
-        </button>
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="More options"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100"
+          >
+            <EllipsisHorizontalIcon className="h-6 w-6" />
+          </button>
+
+          {menuOpen && (
+            <div className="absolute right-0 top-12 z-30 w-44 overflow-hidden rounded-2xl border border-slate-100 bg-white py-1.5 shadow-xl">
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {copied ? (
+                  <>
+                    <CheckIcon className="h-4 w-4 text-emerald-600" />
+                    <span className="text-emerald-700">Link copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <LinkIcon className="h-4 w-4 text-slate-500" />
+                    <span>Copy link</span>
+                  </>
+                )}
+              </button>
+
+              {isOwner && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setEditOpen(true);
+                    }}
+                    className="flex w-full items-center px-4 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Edit post
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={handleDeletePost}
+                    className="flex w-full items-center px-4 py-2.5 text-left text-sm font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    {deleting ? "Deleting..." : "Delete post"}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* POST CAPTION */}
       <p className="px-5 pb-4 pt-2 font-serif text-[17px] leading-[1.7] text-slate-800">
         {caption}
       </p>
 
-      {/* POST IMAGE */}
       {image && (
         <div className="px-3">
           <div className="aspect-[4/5] max-h-[540px] w-full overflow-hidden rounded-2xl bg-slate-950">
@@ -284,7 +430,6 @@ export default function Post({
         </div>
       )}
 
-      {/* COMMENTS BELOW PHOTO */}
       {comments.length > 0 && (
         <div className="mx-5 mt-4 max-h-40 overflow-y-auto scrollbar-none">
           <p className="mb-3 text-sm font-semibold text-indigo-950">
@@ -300,11 +445,19 @@ export default function Post({
                   src={data.userImage || "/image/logo.png"}
                   alt={data.username || "User"}
                   referrerPolicy="no-referrer"
-                  className="h-8 w-8 shrink-0 rounded-full object-cover"
+                  onClick={() => openUserProfile(data.userId)}
+                  className={`h-8 w-8 shrink-0 rounded-full object-cover ${
+                    data.userId ? "cursor-pointer" : ""
+                  }`}
                 />
 
                 <div className="min-w-0 flex-1 rounded-2xl bg-slate-50 px-3 py-2">
-                  <p className="text-sm font-semibold text-indigo-950">
+                  <p
+                    onClick={() => openUserProfile(data.userId)}
+                    className={`text-sm font-semibold text-indigo-950 ${
+                      data.userId ? "cursor-pointer hover:underline" : ""
+                    }`}
+                  >
                     {data.username || "Anonymous"}
                   </p>
                   <p className="break-words text-sm text-slate-700">
@@ -322,7 +475,6 @@ export default function Post({
         </div>
       )}
 
-      {/* ACTION BUTTONS */}
       {currentUser && (
         <>
           <div className="flex items-center gap-2 overflow-x-auto px-4 pb-3 pt-4 scrollbar-none">
@@ -385,7 +537,6 @@ export default function Post({
             </button>
           </div>
 
-          {/* COMMENT INPUT */}
           <form
             onSubmit={sendComment}
             className="mx-3 mb-3 flex items-center gap-2 rounded-full bg-[#F3F4FA] pl-3 pr-1.5"
@@ -411,6 +562,14 @@ export default function Post({
           </form>
         </>
       )}
+
+      <UpdatePost
+        isOpen={editOpen}
+        onClose={() => setEditOpen(false)}
+        postId={id}
+        initialCaption={caption}
+        image={image}
+      />
     </article>
   );
 }

@@ -128,7 +128,7 @@ export async function POST(request) {
       return NextResponse.json(
         { success: false, error: "Session expired. Please sign in again." },
         { status: 401 }
-      );
+      );  
     }
 
     return NextResponse.json(

@@ -1,41 +1,25 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Post from "./post";
-import {
-  onSnapshot,
-  collection,
-  orderBy,
-  query,
-} from "firebase/firestore";
+import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "@/firebase";
+import Post from "./post";
 
 export default function Posts() {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
 
   useEffect(() => {
-    const postsQuery = query(
-      collection(db, "posts"),
-      orderBy("timestamp", "desc")
-    );
+    const q = query(collection(db, "posts"), orderBy("timestamp", "desc"));
 
     const unsubscribe = onSnapshot(
-      postsQuery,
+      q,
       (snapshot) => {
-        setPosts(
-          snapshot.docs.map((docSnap) => ({
-            id: docSnap.id,
-            ...docSnap.data(),
-          }))
-        );
+        setPosts(snapshot.docs);
         setLoading(false);
-        setError("");
       },
-      (err) => {
-        console.error("Firestore error:", err);
-        setError(err.message);
+      (error) => {
+        console.error("Failed to fetch posts:", error);
         setLoading(false);
       }
     );
@@ -45,40 +29,29 @@ export default function Posts() {
 
   if (loading) {
     return (
-      <div className="py-10 text-center text-gray-500">
-        Loading posts...
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="rounded-xl bg-red-50 p-4 text-red-600">
-        Failed to load posts: {error}
-      </div>
-    );
-  }
-
-  if (posts.length === 0) {
-    return (
-      <div className="rounded-3xl bg-white p-8 text-center text-slate-500 ring-1 ring-indigo-950/5">
-        No stories shared yet. Be the first to post!
+      <div className="space-y-4">
+        <div className="h-72 animate-pulse rounded-3xl bg-white/80" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      {posts.map((post) => (
-        <Post
-          key={post.id}
-          id={post.id}
-          username={post.username}
-          profileImg={post.profileImg}
-          image={post.image}
-          caption={post.caption}
-        />
-      ))}
+    <div className="space-y-6">
+      {posts.map((post) => {
+        const data = post.data();
+
+        return (
+          <Post
+            key={post.id}
+            id={post.id}
+            userId={data.userId}
+            username={data.username}
+            profileImg={data.profileImg}
+            image={data.image}
+            caption={data.caption}
+          />
+        );
+      })}
     </div>
   );
 }

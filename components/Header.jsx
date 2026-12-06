@@ -1,20 +1,43 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   MagnifyingGlassIcon,
   PlusCircleIcon,
+  XMarkIcon,
+  ChatBubbleLeftEllipsisIcon,
 } from "@heroicons/react/24/outline";
 import { HomeIcon } from "@heroicons/react/24/solid";
-import { onAuthStateChanged, signOut } from "firebase/auth";
-import { auth } from "@/firebase";
+import { onAuthStateChanged } from "firebase/auth";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from "firebase/firestore";
+import { auth, db } from "@/firebase";
 import { useModalStore } from "../store/modalStore";
 
 export default function Header() {
   const router = useRouter();
+  const searchContainerRef = useRef(null);
+
   const [currentUser, setCurrentUser] = useState(null);
   const openModal = useModalStore((state) => state.openModal);
+
+  const [searchTerm, setSearchTerm] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [allUsers, setAllUsers] = useState([]);
+  const [allPosts, setAllPosts] = useState([]);
+  const [followingIds, setFollowingIds] = useState(new Set());
+  const [busyFollowId, setBusyFollowId] = useState(null);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -23,19 +46,233 @@ export default function Header() {
     return () => unsubscribe();
   }, []);
 
-  async function handleSignOut() {
-    try {
-      await signOut(auth);
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setUnreadCount(0);
+      return;
+    }
+
+    const q = query(
+      collection(db, "conversations"),
+      where("participants", "array-contains", currentUser.uid)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        let count = 0;
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          if (
+            Array.isArray(data.unreadBy) &&
+            data.unreadBy.includes(currentUser.uid)
+          ) {
+            count += 1;
+          }
+        });
+        setUnreadCount(count);
+      },
+      (err) => console.error("Unread messages listener error:", err)
+    );
+
+    return () => unsub();
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    const unsubUsers = onSnapshot(
+      collection(db, "users"),
+      (snapshot) => {
+        setAllUsers(
+          snapshot.docs.map((docSnap) => {
+            const data = docSnap.data();
+            return {
+              id: data.uid || docSnap.id,
+              username:
+                data.username ||
+                data.name ||
+                data.email?.split("@")[0] ||
+                "user",
+              subtitle: data.bio || data.jobTitle || data.email || "",
+              profileImg:
+                data.profileImage ||
+                data.photoURL ||
+                data.image ||
+                "/image/logo.png",
+            };
+          })
+        );
+      },
+      (err) => console.error("Search users error:", err)
+    );
+
+    const postsQuery = query(
+      collection(db, "posts"),
+      orderBy("timestamp", "desc")
+    );
+    const unsubPosts = onSnapshot(
+      postsQuery,
+      (snapshot) => {
+        setAllPosts(
+          snapshot.docs.map((docSnap) => ({
+            id: docSnap.id,
+            ...docSnap.data(),
+          }))
+        );
+      },
+      (err) => console.error("Search posts error:", err)
+    );
+
+    return () => {
+      unsubUsers();
+      unsubPosts();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setFollowingIds(new Set());
+      return;
+    }
+
+    const followingRef = collection(db, "users", currentUser.uid, "following");
+    const unsubscribe = onSnapshot(followingRef, (snapshot) => {
+      setFollowingIds(new Set(snapshot.docs.map((d) => d.id)));
+    });
+
+    return () => unsubscribe();
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target)
+      ) {
+        setSearchOpen(false);
+      }
+    }
+
+    function handleKeyDown(e) {
+      if (e.key === "Escape") setSearchOpen(false);
+    }
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  async function handleToggleFollow(e, targetUser) {
+    e.stopPropagation();
+    if (!currentUser?.uid) {
       router.push("/auth/signin");
+      return;
+    }
+    if (!targetUser?.id || targetUser.id === currentUser.uid) return;
+    if (busyFollowId === targetUser.id) return;
+
+    const isFollowing = followingIds.has(targetUser.id);
+    setBusyFollowId(targetUser.id);
+
+    try {
+      const myFollowingDoc = doc(
+        db,
+        "users",
+        currentUser.uid,
+        "following",
+        targetUser.id
+      );
+      const theirFollowersDoc = doc(
+        db,
+        "users",
+        targetUser.id,
+        "followers",
+        currentUser.uid
+      );
+
+      if (isFollowing) {
+        await Promise.all([
+          deleteDoc(myFollowingDoc),
+          deleteDoc(theirFollowersDoc),
+        ]);
+      } else {
+        const myName =
+          currentUser.displayName ||
+          currentUser.email?.split("@")[0] ||
+          "Anonymous";
+        const myAvatar = currentUser.photoURL || "/image/logo.png";
+
+        await Promise.all([
+          setDoc(myFollowingDoc, {
+            userId: targetUser.id,
+            username: targetUser.username,
+            profileImg: targetUser.profileImg,
+            followedAt: serverTimestamp(),
+          }),
+          setDoc(theirFollowersDoc, {
+            userId: currentUser.uid,
+            username: myName,
+            profileImg: myAvatar,
+            followedAt: serverTimestamp(),
+          }),
+        ]);
+      }
     } catch (error) {
-      console.error("Error signing out:", error);
+      console.error("Follow toggle error:", error);
+    } finally {
+      setBusyFollowId(null);
     }
   }
 
+  function handleSelectPost(postId) {
+    setSearchOpen(false);
+    router.push(`/?post=${postId}`);
+
+    const el = document.getElementById(`post-${postId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function handleSelectUser(userId) {
+    setSearchOpen(false);
+    setSearchTerm("");
+    if (userId === currentUser?.uid) {
+      router.push("/profile");
+    } else {
+      router.push(`/profile/${userId}`);
+    }
+  }
+
+  const trimmedQuery = searchTerm.trim().toLowerCase();
+
+  const matchedUsers = trimmedQuery
+    ? allUsers
+        .filter(
+          (u) =>
+            u.username?.toLowerCase().includes(trimmedQuery) ||
+            u.subtitle?.toLowerCase().includes(trimmedQuery)
+        )
+        .slice(0, 5)
+    : [];
+
+  const matchedPosts = trimmedQuery
+    ? allPosts
+        .filter(
+          (p) =>
+            p.caption?.toLowerCase().includes(trimmedQuery) ||
+            p.username?.toLowerCase().includes(trimmedQuery)
+        )
+        .slice(0, 5)
+    : [];
+
+  const hasResults = matchedUsers.length > 0 || matchedPosts.length > 0;
+
   return (
     <header className="sticky top-0 z-50 w-full border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-3 sm:h-16 sm:px-6">
-        {/* Logo */}
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
         <div className="flex shrink-0 cursor-pointer items-center">
           <img
             src="/image/image.png"
@@ -52,31 +289,185 @@ export default function Header() {
           />
         </div>
 
-        {/* Search */}
-        <div className="relative min-w-0 max-w-md flex-1">
-          <MagnifyingGlassIcon className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+        <div
+          ref={searchContainerRef}
+          className="relative min-w-0 max-w-md flex-1"
+        >
+          <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
 
           <input
-            type="search"
-            placeholder="Search"
-            aria-label="Search"
-            className="w-full rounded-full border border-transparent bg-gray-100 py-2 pl-10 pr-4 text-sm text-gray-800 outline-none transition-all duration-200 placeholder:text-gray-400 focus:border-gray-300 focus:bg-white focus:ring-2 focus:ring-gray-100"
+            type="text"
+            value={searchTerm}
+            onFocus={() => setSearchOpen(true)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setSearchOpen(true);
+            }}
+            placeholder="Search people or stories..."
+            aria-label="Search people or stories"
+            className="w-full rounded-full border border-transparent bg-gray-100 py-2 pl-10 pr-9 text-sm text-gray-800 outline-none transition-all duration-200 placeholder:text-gray-400 focus:border-gray-300 focus:bg-white focus:ring-2 focus:ring-gray-100"
           />
+
+          {searchTerm && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setSearchTerm("");
+                setSearchOpen(false);
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-600"
+            >
+              <XMarkIcon className="h-4 w-4" />
+            </button>
+          )}
+
+          {searchOpen && trimmedQuery.length > 0 && (
+            <div className="absolute left-0 right-0 top-12 z-50 max-h-[75vh] overflow-y-auto rounded-2xl border border-gray-100 bg-white p-2 shadow-2xl">
+              {!hasResults ? (
+                <p className="py-6 text-center text-sm text-gray-400">
+                  No results found for &ldquo;{searchTerm}&rdquo;
+                </p>
+              ) : (
+                <>
+                  {matchedUsers.length > 0 && (
+                    <div className="mb-2">
+                      <p className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                        People
+                      </p>
+
+                      {matchedUsers.map((person) => {
+                        const isSelf = person.id === currentUser?.uid;
+                        const isFollowing = followingIds.has(person.id);
+                        const isBusy = busyFollowId === person.id;
+
+                        return (
+                          <div
+                            key={person.id}
+                            onClick={() => handleSelectUser(person.id)}
+                            className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-3 py-2 transition hover:bg-gray-50"
+                          >
+                            <img
+                              src={person.profileImg || "/image/logo.png"}
+                              alt={person.username}
+                              referrerPolicy="no-referrer"
+                              className="h-9 w-9 shrink-0 rounded-full border border-gray-200 object-cover"
+                            />
+
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-semibold text-gray-900">
+                                {person.username}
+                              </p>
+                              {person.subtitle && (
+                                <p className="truncate text-xs text-gray-400">
+                                  {person.subtitle}
+                                </p>
+                              )}
+                            </div>
+
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={(e) => handleToggleFollow(e, person)}
+                                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition disabled:opacity-50 ${
+                                  isFollowing
+                                    ? "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                                    : "bg-indigo-950 text-white hover:bg-indigo-900"
+                                }`}
+                              >
+                                {isBusy
+                                  ? "..."
+                                  : isFollowing
+                                  ? "Following"
+                                  : "Follow"}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {matchedPosts.length > 0 && (
+                    <div>
+                      <p className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                        Stories
+                      </p>
+
+                      {matchedPosts.map((post) => (
+                        <button
+                          key={post.id}
+                          type="button"
+                          onClick={() => handleSelectPost(post.id)}
+                          className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-gray-50"
+                        >
+                          {post.image ? (
+                            <img
+                              src={post.image}
+                              alt={post.username || "Story"}
+                              className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                            />
+                          ) : (
+                            <img
+                              src={post.profileImg || "/image/logo.png"}
+                              alt={post.username || "User"}
+                              className="h-10 w-10 shrink-0 rounded-full object-cover"
+                            />
+                          )}
+
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-semibold text-indigo-950">
+                              {post.username || "Anonymous"}
+                            </p>
+                            <p className="truncate text-sm text-gray-700">
+                              {post.caption || "Shared a story"}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Navigation Icons */}
-        <nav className="flex shrink-0 items-center gap-3 sm:gap-5">
-          {/* Home */}
+        <nav className="flex shrink-0 items-center gap-1.5 sm:gap-4">
           <button
             type="button"
             aria-label="Home"
-            onClick={() => router.push("/")}
-            className="hidden rounded-full p-1.5 transition hover:bg-gray-100 md:block"
+            onClick={() => {
+              setSearchTerm("");
+              setSearchOpen(false);
+              router.push("/");
+            }}
+            className="block rounded-full p-1.5 transition hover:bg-gray-100"
           >
             <HomeIcon className="h-6 w-6 cursor-pointer text-gray-800 transition-transform hover:scale-110" />
           </button>
 
-          {/* Create Post / Sign In */}
+          {currentUser && (
+            <button
+              type="button"
+              aria-label={
+                unreadCount > 0
+                  ? `Messages (${unreadCount} unread)`
+                  : "Messages"
+              }
+              onClick={() => router.push("/messages")}
+              className="relative rounded-full p-1.5 transition hover:bg-gray-100"
+            >
+              <ChatBubbleLeftEllipsisIcon className="h-6 w-6 cursor-pointer text-gray-800 transition-transform hover:scale-110" />
+              {unreadCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {currentUser ? (
             <button
               type="button"
@@ -96,12 +487,11 @@ export default function Header() {
             </button>
           )}
 
-          {/* Profile / Sign Out */}
           {currentUser && (
             <button
               type="button"
-              aria-label="Sign out"
-              onClick={handleSignOut}
+              aria-label="Open profile"
+              onClick={() => router.push("/profile")}
               className="rounded-full p-0.5 transition hover:scale-105"
             >
               <img

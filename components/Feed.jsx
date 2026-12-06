@@ -29,6 +29,9 @@ export default function Feed() {
       <section className="md:col-span-2">
         <Stories />
 
+        {/* mobile suggestions */}
+        <Suggestion variant="mobile" />
+
         {/* posts */}
         <Posts />
       </section>
@@ -38,8 +41,8 @@ export default function Feed() {
           {/* mini profile */}
           <MinProfile />
 
-          {/* suggestions */}
-          <Suggestion />
+          {/* desktop suggestions */}
+          <Suggestion variant="desktop" />
         </div>
       </section>
     </main>
