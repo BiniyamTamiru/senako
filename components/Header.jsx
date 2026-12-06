@@ -28,7 +28,7 @@ import {
 import { auth, db } from "@/firebase";
 import { useModalStore } from "../store/modalStore";
 
-function HeaderContent() {
+function HeaderInner() {
   const router = useRouter();
   const pathname = usePathname();
   const searchContainerRef = useRef(null);
@@ -43,8 +43,8 @@ function HeaderContent() {
   const [allPosts, setAllPosts] = useState([]);
   const [followingIds, setFollowingIds] = useState(new Set());
   const [busyFollowId, setBusyFollowId] = useState(null);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [activityCount, setActivityCount] = useState(0);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -53,29 +53,30 @@ function HeaderContent() {
     return () => unsubscribe();
   }, []);
 
-  // Live user profile avatar & username
   useEffect(() => {
     if (!currentUser?.uid) {
       setUserProfile(null);
       return;
     }
 
-    const unsubProfile = onSnapshot(doc(db, "users", currentUser.uid), (snap) => {
-      if (snap.exists()) {
-        setUserProfile(snap.data());
-      } else {
-        setUserProfile(null);
+    const unsubProfile = onSnapshot(
+      doc(db, "users", currentUser.uid),
+      (snap) => {
+        if (snap.exists()) {
+          setUserProfile(snap.data());
+        } else {
+          setUserProfile(null);
+        }
       }
-    });
+    );
 
     return () => unsubProfile();
   }, [currentUser?.uid]);
 
-  // Unread messages & activity badge counts
   useEffect(() => {
     if (!currentUser?.uid) {
-      setUnreadCount(0);
-      setActivityCount(0);
+      setUnreadMessagesCount(0);
+      setUnreadNotifCount(0);
       return;
     }
 
@@ -97,23 +98,28 @@ function HeaderContent() {
             count += 1;
           }
         });
-        setUnreadCount(count);
+        setUnreadMessagesCount(count);
       },
       (err) => console.error("Unread messages listener error:", err)
     );
 
-    const followersRef = collection(db, "users", currentUser.uid, "followers");
-    const unsubFollowers = onSnapshot(followersRef, (snap) => {
-      setActivityCount(snap.size);
-    });
+    const notifQuery = query(
+      collection(db, "users", currentUser.uid, "notifications"),
+      where("read", "==", false)
+    );
+
+    const unsubNotif = onSnapshot(
+      notifQuery,
+      (snap) => setUnreadNotifCount(snap.size),
+      (err) => console.error("Unread notifications listener error:", err)
+    );
 
     return () => {
       unsubConv();
-      unsubFollowers();
+      unsubNotif();
     };
   }, [currentUser?.uid]);
 
-  // Search data listeners
   useEffect(() => {
     const unsubUsers = onSnapshot(
       collection(db, "users"),
@@ -315,15 +321,13 @@ function HeaderContent() {
 
   const isHome = pathname === "/";
   const isExplore = pathname === "/explore";
-  const isActivity = pathname === "/messages";
+  const isActivity = pathname === "/notifications";
   const isFriends = pathname === "/profile";
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-indigo-950/10 bg-white/95 shadow-xs backdrop-blur-md">
       <div className="mx-auto max-w-[1380px] px-3 pt-2.5 sm:px-6">
-        {/* ROW 1: SIDEBAR TOGGLE + SENAKO WORDMARK + SEARCH PILL + MESSAGES + AVATAR */}
         <div className="flex items-center justify-between gap-2 pb-2.5 sm:gap-3">
-          {/* Left: Hamburger + Brand */}
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
@@ -345,7 +349,6 @@ function HeaderContent() {
             </button>
           </div>
 
-          {/* Center: Search Senako... */}
           <div
             ref={searchContainerRef}
             className="relative min-w-0 max-w-md flex-1"
@@ -491,7 +494,6 @@ function HeaderContent() {
             )}
           </div>
 
-          {/* Right: Messages + Avatar */}
           <div className="flex shrink-0 items-center gap-2">
             {currentUser ? (
               <>
@@ -502,9 +504,9 @@ function HeaderContent() {
                   className="relative flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/90 bg-slate-50 text-slate-800 transition hover:bg-slate-100"
                 >
                   <ChatBubbleOvalLeftEllipsisIcon className="h-5 w-5" />
-                  {unreadCount > 0 && (
+                  {unreadMessagesCount > 0 && (
                     <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
-                      {unreadCount > 9 ? "9+" : unreadCount}
+                      {unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}
                     </span>
                   )}
                 </button>
@@ -535,12 +537,10 @@ function HeaderContent() {
           </div>
         </div>
 
-        {/* ROW 2: 5-TAB NAVIGATION STRIP (Home, Explore, Create, Activity, Friends) */}
         <nav
           aria-label="Primary navigation"
           className="grid grid-cols-5 border-t border-slate-100 pt-2"
         >
-          {/* 1. Home */}
           <button
             type="button"
             onClick={() => {
@@ -571,7 +571,6 @@ function HeaderContent() {
             )}
           </button>
 
-          {/* 2. Explore */}
           <button
             type="button"
             onClick={() => router.push("/explore")}
@@ -598,7 +597,6 @@ function HeaderContent() {
             )}
           </button>
 
-          {/* 3. Create */}
           <button
             type="button"
             onClick={() =>
@@ -614,10 +612,13 @@ function HeaderContent() {
             </span>
           </button>
 
-          {/* 4. Activity */}
           <button
             type="button"
-            onClick={() => router.push("/messages")}
+            onClick={() =>
+              currentUser
+                ? router.push("/notifications")
+                : router.push("/auth/signin")
+            }
             className="group relative flex flex-col items-center gap-1 pb-2 text-center"
           >
             <span
@@ -628,9 +629,9 @@ function HeaderContent() {
               }`}
             >
               <BellIcon className="h-5 w-5" />
-              {activityCount > 0 && (
+              {unreadNotifCount > 0 && (
                 <span className="absolute right-1.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
-                  {activityCount > 9 ? "9+" : activityCount}
+                  {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
                 </span>
               )}
             </span>
@@ -646,10 +647,11 @@ function HeaderContent() {
             )}
           </button>
 
-          {/* 5. Friends */}
           <button
             type="button"
-            onClick={() => router.push("/profile")}
+            onClick={() =>
+              currentUser ? router.push("/profile") : router.push("/auth/signin")
+            }
             className="group relative flex flex-col items-center gap-1 pb-2 text-center"
           >
             <span
@@ -680,8 +682,12 @@ function HeaderContent() {
 
 export default function Header() {
   return (
-    <Suspense fallback={<div className="h-[104px] w-full bg-white" />}>
-      <HeaderContent />
+    <Suspense
+      fallback={
+        <header className="sticky top-0 z-50 h-[112px] w-full border-b border-indigo-950/10 bg-white/95 backdrop-blur-md" />
+      }
+    >
+      <HeaderInner />
     </Suspense>
   );
 }

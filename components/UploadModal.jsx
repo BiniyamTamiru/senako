@@ -3,8 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import Modal from "react-modal";
 import { onAuthStateChanged } from "firebase/auth";
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  where,
+} from "firebase/firestore";
 import { useModalStore } from "../store/modalStore";
-import { auth } from "@/firebase";
+import { auth, db } from "@/firebase";
+import { notifyOnNewPost } from "@/lib/notifications";
+import MentionInput from "./MentionInput";
 
 import {
   XMarkIcon,
@@ -18,6 +29,7 @@ export default function UploadModal() {
   const filePickerRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -29,6 +41,23 @@ export default function UploadModal() {
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setUserProfile(null);
+      return;
+    }
+
+    const unsub = onSnapshot(doc(db, "users", currentUser.uid), (snap) => {
+      if (snap.exists()) {
+        setUserProfile(snap.data());
+      } else {
+        setUserProfile(null);
+      }
+    });
+
+    return () => unsub();
+  }, [currentUser?.uid]);
 
   // Select image
   const handleFileChange = (e) => {
@@ -86,6 +115,50 @@ export default function UploadModal() {
     closeModal();
   };
 
+  // Resolve created post ID & image from API response or latest user post
+  async function resolveCreatedPost(result, uid) {
+    let postId =
+      result?.id ||
+      result?.postId ||
+      result?.docId ||
+      result?.post?.id ||
+      result?.data?.id ||
+      null;
+
+    let postImage =
+      result?.image ||
+      result?.imageUrl ||
+      result?.post?.image ||
+      result?.data?.image ||
+      null;
+
+    if (!postId && uid) {
+      const q = query(
+        collection(db, "posts"),
+        where("userId", "==", uid),
+        limit(5)
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const sorted = [...snap.docs].sort((a, b) => {
+          const aTime =
+            a.data()?.timestamp?.toMillis?.() ||
+            a.data()?.createdAt?.toMillis?.() ||
+            0;
+          const bTime =
+            b.data()?.timestamp?.toMillis?.() ||
+            b.data()?.createdAt?.toMillis?.() ||
+            0;
+          return bTime - aTime;
+        });
+        postId = sorted[0].id;
+        postImage = postImage || sorted[0].data()?.image || null;
+      }
+    }
+
+    return { postId, postImage };
+  }
+
   // Upload and share post
   const handleShare = async () => {
     if (loading) return;
@@ -100,6 +173,8 @@ export default function UploadModal() {
       return;
     }
 
+    const trimmedCaption = caption.trim();
+
     try {
       setLoading(true);
 
@@ -109,7 +184,7 @@ export default function UploadModal() {
       const formData = new FormData();
 
       formData.append("image", selectedFile);
-      formData.append("caption", caption.trim());
+      formData.append("caption", trimmedCaption);
       formData.append("userId", currentUser.uid);
 
       // Send request to Next.js API
@@ -148,6 +223,39 @@ export default function UploadModal() {
 
       if (!result.success) {
         throw new Error("Post could not be saved.");
+      }
+
+      const { postId, postImage } = await resolveCreatedPost(
+        result,
+        currentUser.uid
+      );
+
+      const authorName =
+        userProfile?.username ||
+        userProfile?.name ||
+        currentUser.displayName ||
+        currentUser.email?.split("@")[0] ||
+        "User";
+
+      const authorAvatar =
+        userProfile?.profileImage ||
+        userProfile?.photoURL ||
+        currentUser.photoURL ||
+        "/image/logo.png";
+
+      if (postId) {
+        await notifyOnNewPost({
+          postId,
+          caption: trimmedCaption,
+          postImage,
+          author: {
+            uid: currentUser.uid,
+            username: authorName,
+            profileImg: authorAvatar,
+          },
+        });
+      } else {
+        console.warn("Could not determine created postId for notifications.");
       }
 
       alert("Your post was shared successfully!");
@@ -247,20 +355,19 @@ export default function UploadModal() {
           </button>
         </div>
 
-        {/* Caption */}
+        {/* Caption with @mention autocomplete */}
         <div>
           <label className="block text-sm font-semibold text-gray-700 mb-2">
             Write a caption
           </label>
 
-          <textarea
-            value={caption}
-            onChange={(e) => setCaption(e.target.value)}
-            placeholder="What's happening in your life?"
-            className="w-full resize-none border rounded-xl p-3 text-sm outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+          <MentionInput
+            multiline
             rows={3}
-            maxLength={2200}
-            disabled={loading}
+            value={caption}
+            onChange={(val) => setCaption(val.slice(0, 2200))}
+            placeholder="What's happening in your life? Type @ to mention someone"
+            className="w-full resize-none border rounded-xl p-3 text-sm outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
           />
         </div>
 
