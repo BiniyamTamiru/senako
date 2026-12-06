@@ -16,7 +16,6 @@ import {
   LinkIcon,
 } from "@heroicons/react/24/outline";
 import { auth, db } from "@/firebase";
-import Header from "@/components/Header";
 import EditProfileModal from "@/components/EditProfileModal";
 
 export default function ProfilePage() {
@@ -106,11 +105,8 @@ export default function ProfilePage() {
 
   if (authLoading || !currentUser) {
     return (
-      <div className="min-h-screen bg-[#F3F4FA]">
-        <Header />
-        <div className="mx-auto max-w-3xl p-6 text-center text-sm text-slate-400">
-          Loading profile...
-        </div>
+      <div className="mx-auto max-w-3xl p-6 text-center text-sm text-slate-400">
+        Loading profile...
       </div>
     );
   }
@@ -124,9 +120,7 @@ export default function ProfilePage() {
     "User";
 
   return (
-    <div className="min-h-screen bg-[#F3F4FA] pb-20">
-      <Header />
-
+    <div className="pb-20">
       <main className="mx-auto max-w-3xl px-4 pt-6">
         <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-indigo-950/5">
           <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-start">

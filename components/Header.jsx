@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Bars3Icon,
   MagnifyingGlassIcon,
   PlusCircleIcon,
   XMarkIcon,
@@ -29,6 +30,7 @@ export default function Header() {
   const searchContainerRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
   const openModal = useModalStore((state) => state.openModal);
 
   const [searchTerm, setSearchTerm] = useState("");
@@ -45,6 +47,24 @@ export default function Header() {
     });
     return () => unsubscribe();
   }, []);
+
+  // Live profile photo sync in Header avatar
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setUserProfile(null);
+      return;
+    }
+
+    const unsubProfile = onSnapshot(doc(db, "users", currentUser.uid), (snap) => {
+      if (snap.exists()) {
+        setUserProfile(snap.data());
+      } else {
+        setUserProfile(null);
+      }
+    });
+
+    return () => unsubProfile();
+  }, [currentUser?.uid]);
 
   useEffect(() => {
     if (!currentUser?.uid) {
@@ -199,10 +219,14 @@ export default function Header() {
         ]);
       } else {
         const myName =
+          userProfile?.username ||
           currentUser.displayName ||
           currentUser.email?.split("@")[0] ||
           "Anonymous";
-        const myAvatar = currentUser.photoURL || "/image/logo.png";
+        const myAvatar =
+          userProfile?.profileImage ||
+          currentUser.photoURL ||
+          "/image/logo.png";
 
         await Promise.all([
           setDoc(myFollowingDoc, {
@@ -270,30 +294,49 @@ export default function Header() {
 
   const hasResults = matchedUsers.length > 0 || matchedPosts.length > 0;
 
-  return (
-    <header className="sticky top-0 z-50 w-full border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
-        <div className="flex shrink-0 cursor-pointer items-center">
-          <img
-            src="/image/image.png"
-            alt="Logo"
-            className="hidden h-12 w-32 object-contain lg:block"
-            onClick={() => router.push("/")}
-          />
+  const myAvatar =
+    userProfile?.profileImage || currentUser?.photoURL || "/image/logo.png";
 
-          <img
-            src="/image/logo.png"
-            alt="Logo"
-            className="h-9 w-9 object-contain lg:hidden"
+  return (
+    <header className="sticky top-0 z-50 w-full border-b border-indigo-950/5 bg-white/95 shadow-sm backdrop-blur-md">
+      <div className="mx-auto flex h-14 max-w-[1380px] items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
+        {/* LEFT: SIDEBAR TOGGLE + LOGO */}
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            title="Open Sidebar"
+            aria-label="Open Sidebar"
+            onClick={() =>
+              window.dispatchEvent(new Event("senako:toggle-sidebar"))
+            }
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100/80 text-slate-700 transition hover:bg-violet-100 hover:text-violet-900"
+          >
+            <Bars3Icon className="h-5 w-5" />
+          </button>
+
+          <div
             onClick={() => router.push("/")}
-          />
+            className="flex cursor-pointer items-center"
+          >
+            <img
+              src="/image/image.png"
+              alt="Senako"
+              className="hidden h-12 w-32 object-contain lg:block"
+            />
+            <img
+              src="/image/logo.png"
+              alt="Senako"
+              className="h-9 w-9 object-contain lg:hidden"
+            />
+          </div>
         </div>
 
+        {/* CENTER: SEARCH BAR */}
         <div
           ref={searchContainerRef}
           className="relative min-w-0 max-w-md flex-1"
         >
-          <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+          <MagnifyingGlassIcon className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
 
           <input
             type="text"
@@ -305,7 +348,7 @@ export default function Header() {
             }}
             placeholder="Search people or stories..."
             aria-label="Search people or stories"
-            className="w-full rounded-full border border-transparent bg-gray-100 py-2 pl-10 pr-9 text-sm text-gray-800 outline-none transition-all duration-200 placeholder:text-gray-400 focus:border-gray-300 focus:bg-white focus:ring-2 focus:ring-gray-100"
+            className="w-full rounded-full border border-transparent bg-gray-100 py-2 pl-10 pr-9 text-sm text-gray-800 outline-none transition-all duration-200 placeholder:text-gray-400 focus:border-violet-300 focus:bg-white focus:ring-2 focus:ring-violet-100"
           />
 
           {searchTerm && (
@@ -434,7 +477,8 @@ export default function Header() {
           )}
         </div>
 
-        <nav className="flex shrink-0 items-center gap-1.5 sm:gap-4">
+        {/* RIGHT: ACTION ICONS */}
+        <nav className="flex shrink-0 items-center gap-1.5 sm:gap-3">
           <button
             type="button"
             aria-label="Home"
@@ -443,9 +487,9 @@ export default function Header() {
               setSearchOpen(false);
               router.push("/");
             }}
-            className="block rounded-full p-1.5 transition hover:bg-gray-100"
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-600 text-white shadow-sm transition hover:bg-violet-700"
           >
-            <HomeIcon className="h-6 w-6 cursor-pointer text-gray-800 transition-transform hover:scale-110" />
+            <HomeIcon className="h-5 w-5" />
           </button>
 
           {currentUser && (
@@ -457,9 +501,9 @@ export default function Header() {
                   : "Messages"
               }
               onClick={() => router.push("/messages")}
-              className="relative rounded-full p-1.5 transition hover:bg-gray-100"
+              className="relative flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50"
             >
-              <ChatBubbleLeftEllipsisIcon className="h-6 w-6 cursor-pointer text-gray-800 transition-transform hover:scale-110" />
+              <ChatBubbleLeftEllipsisIcon className="h-5 w-5" />
               {unreadCount > 0 && (
                 <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
                   {unreadCount > 9 ? "9+" : unreadCount}
@@ -473,15 +517,15 @@ export default function Header() {
               type="button"
               aria-label="Create post"
               onClick={openModal}
-              className="rounded-full p-1.5 transition hover:bg-gray-100"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50"
             >
-              <PlusCircleIcon className="h-6 w-6 cursor-pointer text-gray-800 transition-transform hover:scale-110 sm:h-7 sm:w-7" />
+              <PlusCircleIcon className="h-5 w-5 sm:h-6 sm:w-6" />
             </button>
           ) : (
             <button
               type="button"
               onClick={() => router.push("/auth/signin")}
-              className="rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+              className="rounded-full bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-700"
             >
               Sign In
             </button>
@@ -492,13 +536,13 @@ export default function Header() {
               type="button"
               aria-label="Open profile"
               onClick={() => router.push("/profile")}
-              className="rounded-full p-0.5 transition hover:scale-105"
+              className="rounded-full p-0.5 ring-2 ring-violet-500/20 transition hover:scale-105 hover:ring-violet-500"
             >
               <img
-                src={currentUser.photoURL || "/image/logo.png"}
+                src={myAvatar}
                 alt="Profile"
                 referrerPolicy="no-referrer"
-                className="h-8 w-8 cursor-pointer rounded-full border border-gray-200 object-cover sm:h-9 sm:w-9"
+                className="h-8 w-8 cursor-pointer rounded-full object-cover sm:h-9 sm:w-9"
               />
             </button>
           )}
