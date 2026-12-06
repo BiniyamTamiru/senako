@@ -26,6 +26,7 @@ export default function Stories() {
   const [currentUser, setCurrentUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [groupedStories, setGroupedStories] = useState([]);
+  const [usersMap, setUsersMap] = useState({});
   const [uploading, setUploading] = useState(false);
 
   const [activeGroupIndex, setActiveGroupIndex] = useState(null);
@@ -40,6 +41,18 @@ export default function Stories() {
       setAuthReady(true);
     });
     return () => unsubscribe();
+  }, []);
+
+  // Live users map so story avatars & usernames update automatically
+  useEffect(() => {
+    const unsubUsers = onSnapshot(collection(db, "users"), (snap) => {
+      const map = {};
+      snap.docs.forEach((d) => {
+        map[d.id] = d.data();
+      });
+      setUsersMap(map);
+    });
+    return () => unsubUsers();
   }, []);
 
   useEffect(() => {
@@ -157,6 +170,21 @@ export default function Stories() {
   const isMyStory =
     Boolean(currentUser?.uid) && activeStory?.userId === currentUser?.uid;
 
+  const resolveGroupAvatar = (group) => {
+    const u = usersMap[group.userId];
+    return (
+      u?.profileImage ||
+      u?.photoURL ||
+      group.profileImg ||
+      "/default-profile.png"
+    );
+  };
+
+  const resolveGroupName = (group) => {
+    const u = usersMap[group.userId];
+    return u?.username || group.username || "User";
+  };
+
   const closeViewer = () => {
     setActiveGroupIndex(null);
     setActiveItemIndex(0);
@@ -246,7 +274,15 @@ export default function Stories() {
     return () => clearTimeout(timer);
   }, [activeStory?.id, activeItemIndex, activeGroupIndex, showViewersList]);
 
+  const myLiveProfile = currentUser?.uid ? usersMap[currentUser.uid] : null;
+  const myLiveAvatar =
+    myLiveProfile?.profileImage ||
+    myLiveProfile?.photoURL ||
+    currentUser?.photoURL ||
+    "/default-profile.png";
+
   const currentUsername =
+    myLiveProfile?.username ||
     currentUser?.displayName?.split(" ")[0]?.toLowerCase() ||
     currentUser?.email?.split("@")[0] ||
     "your story";
@@ -271,7 +307,7 @@ export default function Stories() {
               className="relative flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-indigo-400 p-0.5 transition hover:scale-105 disabled:opacity-60"
             >
               <img
-                src={currentUser.photoURL || "/default-profile.png"}
+                src={myLiveAvatar}
                 alt={currentUsername}
                 className="h-full w-full rounded-full object-cover"
               />
@@ -285,31 +321,36 @@ export default function Stories() {
           </div>
         )}
 
-        {groupedStories.map((group, idx) => (
-          <button
-            key={group.userId}
-            type="button"
-            onClick={() => {
-              setActiveGroupIndex(idx);
-              setActiveItemIndex(0);
-              setShowViewersList(false);
-            }}
-            className="group flex shrink-0 flex-col items-center"
-          >
-            <div className="rounded-full bg-gradient-to-tr from-amber-500 via-rose-500 to-indigo-600 p-[2.5px] transition group-hover:scale-105">
-              <div className="rounded-full bg-white p-[2px]">
-                <img
-                  src={group.profileImg || "/default-profile.png"}
-                  alt={group.username}
-                  className="h-14 w-14 rounded-full object-cover"
-                />
+        {groupedStories.map((group, idx) => {
+          const groupAvatar = resolveGroupAvatar(group);
+          const groupName = resolveGroupName(group);
+
+          return (
+            <button
+              key={group.userId}
+              type="button"
+              onClick={() => {
+                setActiveGroupIndex(idx);
+                setActiveItemIndex(0);
+                setShowViewersList(false);
+              }}
+              className="group flex shrink-0 flex-col items-center"
+            >
+              <div className="rounded-full bg-gradient-to-tr from-amber-500 via-rose-500 to-indigo-600 p-[2.5px] transition group-hover:scale-105">
+                <div className="rounded-full bg-white p-[2px]">
+                  <img
+                    src={groupAvatar}
+                    alt={groupName}
+                    className="h-14 w-14 rounded-full object-cover"
+                  />
+                </div>
               </div>
-            </div>
-            <span className="mt-1.5 w-16 truncate text-center text-xs text-slate-700">
-              {group.userId === currentUser?.uid ? "Your story" : group.username}
-            </span>
-          </button>
-        ))}
+              <span className="mt-1.5 w-16 truncate text-center text-xs text-slate-700">
+                {group.userId === currentUser?.uid ? "Your story" : groupName}
+              </span>
+            </button>
+          );
+        })}
 
         {authReady && !currentUser && groupedStories.length === 0 && (
           <p className="py-4 text-sm text-slate-500">
@@ -339,12 +380,12 @@ export default function Stories() {
             <div className="absolute left-4 right-4 top-7 z-20 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <img
-                  src={activeGroup.profileImg || "/default-profile.png"}
-                  alt={activeGroup.username}
+                  src={resolveGroupAvatar(activeGroup)}
+                  alt={resolveGroupName(activeGroup)}
                   className="h-9 w-9 rounded-full border border-white/40 object-cover"
                 />
                 <span className="text-sm font-semibold text-white drop-shadow">
-                  {isMyStory ? "Your story" : activeGroup.username}
+                  {isMyStory ? "Your story" : resolveGroupName(activeGroup)}
                 </span>
               </div>
 
@@ -360,7 +401,7 @@ export default function Stories() {
 
             <img
               src={activeStory.image}
-              alt={`Story by ${activeGroup.username}`}
+              alt={`Story by ${resolveGroupName(activeGroup)}`}
               className="h-full w-full object-contain"
             />
 

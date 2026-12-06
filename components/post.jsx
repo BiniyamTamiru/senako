@@ -84,6 +84,7 @@ export default function Post({
 
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
+  const [authorProfile, setAuthorProfile] = useState(null);
 
   const [related, setRelated] = useState(false);
   const [supported, setSupported] = useState(false);
@@ -129,8 +130,34 @@ export default function Post({
     return () => unsubscribeAuth();
   }, []);
 
+  // Live listener for post author's profile so changes reflect immediately
+  useEffect(() => {
+    if (!userId) {
+      setAuthorProfile(null);
+      return;
+    }
+
+    const unsubAuthor = onSnapshot(doc(db, "users", userId), (snap) => {
+      if (snap.exists()) {
+        setAuthorProfile(snap.data());
+      } else {
+        setAuthorProfile(null);
+      }
+    });
+
+    return () => unsubAuthor();
+  }, [userId]);
+
   const uid = currentUser?.uid || null;
   const isOwner = Boolean(uid && userId && uid === userId);
+
+  const liveAuthorAvatar =
+    authorProfile?.profileImage ||
+    authorProfile?.photoURL ||
+    profileImg ||
+    "/image/logo.png";
+
+  const liveAuthorName = authorProfile?.username || username || "Anonymous";
 
   const actorUsername =
     userProfile?.username ||
@@ -338,8 +365,8 @@ export default function Post({
           }`}
         >
           <img
-            src={profileImg || "/image/logo.png"}
-            alt={username || "User"}
+            src={liveAuthorAvatar}
+            alt={liveAuthorName}
             referrerPolicy="no-referrer"
             className="h-11 w-11 shrink-0 rounded-full border border-indigo-100 object-cover"
           />
@@ -350,7 +377,7 @@ export default function Post({
                 userId ? "hover:underline" : ""
               }`}
             >
-              {username || "Anonymous"}
+              {liveAuthorName}
             </p>
             <p className="text-xs text-slate-500">shared a story</p>
           </div>
@@ -424,7 +451,7 @@ export default function Post({
             <img
               className="h-full w-full object-cover object-center"
               src={image}
-              alt={`Photo shared by ${username || "User"}`}
+              alt={`Photo shared by ${liveAuthorName}`}
             />
           </div>
         </div>
