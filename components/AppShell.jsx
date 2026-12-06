@@ -13,6 +13,8 @@ import {
   Cog6ToothIcon,
   ArrowRightOnRectangleIcon,
   XMarkIcon,
+  SunIcon,
+  MoonIcon,
 } from "@heroicons/react/24/outline";
 import {
   HomeIcon as HomeSolid,
@@ -23,23 +25,25 @@ import {
   Cog6ToothIcon as CogSolid,
 } from "@heroicons/react/24/solid";
 import { auth, db } from "@/firebase";
+import { useTheme } from "./ThemeProvider";
+import SettingsPanel from "./SettingsPanel";
 
 function ExperienceBannerCard() {
   return (
-    <div className="mt-6 overflow-hidden rounded-3xl border border-indigo-950/5 bg-gradient-to-b from-[#EAE6FF] via-[#DFD8FF] to-[#CFC4FF] p-4 text-center shadow-xs">
-      <div className="mx-auto mb-2.5 flex h-14 items-end justify-center gap-1.5 rounded-2xl bg-white/40 px-3 pb-2">
+    <div className="mt-6 overflow-hidden rounded-3xl border border-indigo-950/5 bg-gradient-to-b from-[#EAE6FF] via-[#DFD8FF] to-[#CFC4FF] p-4 text-center shadow-xs dark:border-violet-500/20 dark:from-violet-950/80 dark:via-indigo-950/80 dark:to-slate-900">
+      <div className="mx-auto mb-2.5 flex h-14 items-end justify-center gap-1.5 rounded-2xl bg-white/40 px-3 pb-2 dark:bg-white/5">
         <span className="h-7 w-2 rounded-full bg-[#6D4AFF]/70" />
         <span className="h-5 w-2 rounded-full bg-[#4F26E2]/80" />
         <span className="h-6 w-2 rounded-full bg-[#6D4AFF]/70" />
         <span className="h-4 w-2 rounded-full bg-[#4F26E2]/80" />
       </div>
-      <p className="text-sm font-extrabold leading-snug text-[#251873]">
+      <p className="text-sm font-extrabold leading-snug text-[#251873] dark:text-violet-200">
         Share Your
         <br />
         Life Experience
       </p>
-      <p className="mt-1 text-xs font-medium text-indigo-900/75">
-        with Senako <span className="text-[#5B32EA]">💜</span>
+      <p className="mt-1 text-xs font-medium text-indigo-900/75 dark:text-violet-300/80">
+        with Senako <span className="text-[#5B32EA] dark:text-violet-400">💜</span>
       </p>
     </div>
   );
@@ -49,6 +53,7 @@ function AppShellInner({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { resolvedTheme, setTheme } = useTheme();
 
   const [currentUser, setCurrentUser] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -111,6 +116,21 @@ function AppShellInner({ children }) {
     router.push(item.href);
   }
 
+  function handleCloseSettings() {
+    if (pathname === "/profile") {
+      const params = new URLSearchParams(searchParams?.toString() || "");
+      params.delete("settings");
+      const queryStr = params.toString();
+      router.push(queryStr ? `/profile?${queryStr}` : "/profile");
+    } else {
+      router.push("/");
+    }
+  }
+
+  function handleToggleQuickTheme() {
+    setTheme(resolvedTheme === "dark" ? "light" : "dark");
+  }
+
   async function handleLogout() {
     setMobileNavOpen(false);
     await signOut(auth);
@@ -170,13 +190,13 @@ function AppShellInner({ children }) {
       href: "/profile?settings=1",
       icon: Cog6ToothIcon,
       activeIcon: CogSolid,
-      active: pathname === "/profile" && isSettingsOpen,
+      active: isSettingsOpen,
       requiresAuth: true,
     },
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#F3F1FC] via-[#EEF0FA] to-[#E6E8FC] text-slate-900">
+    <div className="min-h-screen bg-gradient-to-br from-[#F3F1FC] via-[#EEF0FA] to-[#E6E8FC] text-slate-900 transition-colors duration-200 dark:from-slate-950 dark:via-slate-950 dark:to-indigo-950/40 dark:text-slate-100">
       <div className="mx-auto flex max-w-[1380px]">
         {sidebarOpen && (
           <aside className="hidden w-60 shrink-0 px-4 py-5 md:block">
@@ -193,14 +213,16 @@ function AppShellInner({ children }) {
                       onClick={() => handleNavigate(item)}
                       className={`flex w-full items-center justify-between rounded-2xl px-4 py-2.5 text-sm font-medium transition ${
                         item.active
-                          ? "bg-[#E4DEFF] font-bold text-[#4F26E2] shadow-2xs"
-                          : "text-slate-700 hover:bg-white/75"
+                          ? "bg-[#E4DEFF] font-bold text-[#4F26E2] shadow-2xs dark:bg-violet-950/90 dark:text-violet-300"
+                          : "text-slate-700 hover:bg-white/75 dark:text-slate-300 dark:hover:bg-slate-900/80"
                       }`}
                     >
                       <span className="flex items-center gap-3.5">
                         <IconComponent
                           className={`h-5 w-5 ${
-                            item.active ? "text-[#4F26E2]" : "text-slate-600"
+                            item.active
+                              ? "text-[#4F26E2] dark:text-violet-300"
+                              : "text-slate-600 dark:text-slate-400"
                           }`}
                         />
                         <span>{item.label}</span>
@@ -215,13 +237,34 @@ function AppShellInner({ children }) {
                   );
                 })}
 
+                {/* Quick Bright / Dark Mode Switch */}
+                <button
+                  type="button"
+                  onClick={handleToggleQuickTheme}
+                  className="flex w-full items-center justify-between rounded-2xl px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-white/75 dark:text-slate-300 dark:hover:bg-slate-900/80"
+                >
+                  <span className="flex items-center gap-3.5">
+                    {resolvedTheme === "dark" ? (
+                      <SunIcon className="h-5 w-5 text-amber-400" />
+                    ) : (
+                      <MoonIcon className="h-5 w-5 text-slate-600" />
+                    )}
+                    <span>
+                      {resolvedTheme === "dark" ? "Bright Mode" : "Dark Mode"}
+                    </span>
+                  </span>
+                  <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {resolvedTheme === "dark" ? "Dark" : "Bright"}
+                  </span>
+                </button>
+
                 {currentUser && (
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="flex w-full items-center gap-3.5 rounded-2xl px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-rose-50 hover:text-rose-600"
+                    className="flex w-full items-center gap-3.5 rounded-2xl px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-300 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                   >
-                    <ArrowRightOnRectangleIcon className="h-5 w-5 text-slate-600" />
+                    <ArrowRightOnRectangleIcon className="h-5 w-5 text-slate-600 dark:text-slate-400" />
                     <span>Log Out</span>
                   </button>
                 )}
@@ -235,14 +278,14 @@ function AppShellInner({ children }) {
         {mobileNavOpen && (
           <div
             onClick={() => setMobileNavOpen(false)}
-            className="fixed inset-0 z-40 flex bg-black/40 pt-[116px] md:hidden"
+            className="fixed inset-0 z-40 flex bg-black/40 pt-16 md:hidden"
           >
             <aside
               onClick={(e) => e.stopPropagation()}
-              className="flex h-full w-64 max-w-[82vw] flex-col justify-between overflow-y-auto bg-white p-4 pb-20 shadow-2xl"
+              className="flex h-full w-64 max-w-[82vw] flex-col justify-between overflow-y-auto bg-white p-4 pb-20 shadow-2xl dark:bg-slate-900"
             >
               <div>
-                <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-800">
                   <span className="text-sm font-bold uppercase tracking-wider text-slate-400">
                     Menu
                   </span>
@@ -250,7 +293,7 @@ function AppShellInner({ children }) {
                     type="button"
                     aria-label="Close Sidebar"
                     onClick={() => setMobileNavOpen(false)}
-                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
                     <XMarkIcon className="h-5 w-5" />
                   </button>
@@ -268,14 +311,16 @@ function AppShellInner({ children }) {
                         onClick={() => handleNavigate(item)}
                         className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-medium ${
                           item.active
-                            ? "bg-[#E4DEFF] font-bold text-[#4F26E2]"
-                            : "text-slate-700 hover:bg-slate-50"
+                            ? "bg-[#E4DEFF] font-bold text-[#4F26E2] dark:bg-violet-950/90 dark:text-violet-300"
+                            : "text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/70"
                         }`}
                       >
                         <span className="flex items-center gap-3">
                           <IconComponent
                             className={`h-5 w-5 ${
-                              item.active ? "text-[#4F26E2]" : "text-slate-600"
+                              item.active
+                                ? "text-[#4F26E2] dark:text-violet-300"
+                                : "text-slate-600 dark:text-slate-400"
                             }`}
                           />
                           <span>{item.label}</span>
@@ -288,6 +333,21 @@ function AppShellInner({ children }) {
                       </button>
                     );
                   })}
+
+                  <button
+                    type="button"
+                    onClick={handleToggleQuickTheme}
+                    className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/70"
+                  >
+                    {resolvedTheme === "dark" ? (
+                      <SunIcon className="h-5 w-5 text-amber-400" />
+                    ) : (
+                      <MoonIcon className="h-5 w-5 text-slate-600" />
+                    )}
+                    <span>
+                      {resolvedTheme === "dark" ? "Bright Mode" : "Dark Mode"}
+                    </span>
+                  </button>
                 </nav>
 
                 <ExperienceBannerCard />
@@ -297,7 +357,7 @@ function AppShellInner({ children }) {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="mt-6 flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50"
+                  className="mt-6 flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                 >
                   <ArrowRightOnRectangleIcon className="h-5 w-5" />
                   <span>Log Out</span>
@@ -309,6 +369,10 @@ function AppShellInner({ children }) {
 
         <main className="min-w-0 flex-1">{children}</main>
       </div>
+
+      {isSettingsOpen && currentUser && (
+        <SettingsPanel isModal onClose={handleCloseSettings} />
+      )}
     </div>
   );
 }
@@ -317,7 +381,7 @@ export default function AppShell({ children }) {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-gradient-to-br from-[#F3F1FC] via-[#EEF0FA] to-[#E6E8FC] text-slate-900">
+        <div className="min-h-screen bg-gradient-to-br from-[#F3F1FC] via-[#EEF0FA] to-[#E6E8FC] text-slate-900 dark:from-slate-950 dark:via-slate-950 dark:to-indigo-950/40 dark:text-slate-100">
           <div className="mx-auto min-w-0 max-w-[1380px] flex-1">
             {children}
           </div>

@@ -1,14 +1,19 @@
+
 import { NextResponse } from "next/server";
 import { v2 as cloudinary } from "cloudinary";
 import { FieldValue } from "firebase-admin/firestore";
 
-import { adminDb, adminAuth } from "../../../lib/firebaseAdmin";
+import {
+  adminDb,
+  adminAuth,
+} from "../../../lib/firebaseAdmin";
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+// --------------------------------------------------
+// VALIDATION
+// --------------------------------------------------
+
+const MAX_CAPTION_LENGTH = 2200;
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
 const allowedTypes = [
   "image/jpeg",
@@ -17,124 +22,357 @@ const allowedTypes = [
   "image/gif",
 ];
 
+// --------------------------------------------------
+// CLOUDINARY CONFIGURATION
+// --------------------------------------------------
+
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+  timeout: 60000,
+});
+
+// --------------------------------------------------
+// GET A VALID USERNAME
+// --------------------------------------------------
+
+function getUsername(userData, decodedToken) {
+  const possibleNames = [
+    userData?.username,
+    userData?.displayName,
+    userData?.name,
+    userData?.fullName,
+    decodedToken?.name,
+    decodedToken?.email?.split("@")[0],
+  ];
+
+  const username = possibleNames.find(
+    (value) =>
+      typeof value === "string" && value.trim().length > 0
+  );
+
+  return username ? username.trim() : "User";
+}
+
+// --------------------------------------------------
+// GET PROFILE IMAGE
+// --------------------------------------------------
+
+function getProfileImage(userData, decodedToken) {
+  const possibleImages = [
+    userData?.profileImage,
+    userData?.photoURL,
+    userData?.image,
+    decodedToken?.picture,
+  ];
+
+  const image = possibleImages.find(
+    (value) =>
+      typeof value === "string" && value.trim().length > 0
+  );
+
+  return image ? image.trim() : "";
+}
+
+// --------------------------------------------------
+// CLOUDINARY UPLOAD
+// --------------------------------------------------
+
 function uploadToCloudinary(buffer) {
   return new Promise((resolve, reject) => {
-    cloudinary.uploader
-      .upload_stream(
-        {
-          folder: "senako/posts",
-          resource_type: "image",
-        },
-        (error, result) => {
-          if (error) return reject(error);
-          resolve(result);
+    let settled = false;
+    let timer;
+
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        folder: "senako/posts",
+        resource_type: "image",
+      },
+      (error, result) => {
+        if (settled) return;
+
+        settled = true;
+        clearTimeout(timer);
+
+        if (error) {
+          reject(error);
+          return;
         }
-      )
-      .end(buffer);
+
+        resolve(result);
+      }
+    );
+
+    timer = setTimeout(() => {
+      if (settled) return;
+
+      settled = true;
+
+      const error = new Error(
+        "Cloudinary upload timed out. Please check your internet connection and try again."
+      );
+
+      uploadStream.destroy(error);
+      reject(error);
+    }, 60000);
+
+    uploadStream.end(buffer);
   });
 }
 
+// --------------------------------------------------
+// CREATE POST
+// --------------------------------------------------
+
 export async function POST(request) {
   try {
-    // 1. Verify Bearer token from client
-    const authHeader = request.headers.get("authorization") || "";
+    // 1. VERIFY FIREBASE AUTHENTICATION
+
+    const authHeader =
+      request.headers.get("authorization") || "";
+
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     const idToken = match?.[1];
 
     if (!idToken) {
       return NextResponse.json(
-        { success: false, error: "Please sign in first." },
+        {
+          success: false,
+          error: "Please sign in first.",
+        },
         { status: 401 }
       );
     }
 
-    const decodedToken = await adminAuth.verifyIdToken(idToken);
+    const decodedToken =
+      await adminAuth.verifyIdToken(idToken);
+
     const uid = decodedToken.uid;
 
-    // 2. Fetch optional profile data from Firestore
-    const userSnap = await adminDb.collection("users").doc(uid).get();
-    const userData = userSnap.exists ? userSnap.data() : {};
+    // 2. GET USER PROFILE
 
-    const username = String(
-      userData.username ||
-        userData.name ||
-        decodedToken.name ||
-        decodedToken.email?.split("@")[0] ||
-        "Anonymous"
+    const userSnap = await adminDb
+      .collection("users")
+      .doc(uid)
+      .get();
+
+    const userData = userSnap.exists
+      ? userSnap.data()
+      : {};
+
+    const username = getUsername(
+      userData,
+      decodedToken
     );
 
-    const profileImg = String(
-      userData.profileImage || decodedToken.picture || ""
+    const profileImg = getProfileImage(
+      userData,
+      decodedToken
     );
 
-    // 3. Parse and validate multipart form data
+    // 3. READ FORM DATA
+
     const formData = await request.formData();
+
     const file = formData.get("image");
-    const caption = formData.get("caption") || "";
 
-    if (!file || typeof file.arrayBuffer !== "function") {
+    const caption = String(
+      formData.get("caption") || ""
+    ).trim();
+
+    const category = String(
+      formData.get("category") || "Milestone"
+    ).trim();
+
+    const feeling = String(
+      formData.get("feeling") || ""
+    ).trim();
+
+    const location = String(
+      formData.get("location") || ""
+    ).trim();
+
+    const audience = String(
+      formData.get("audience") || "public"
+    ).trim();
+
+    // 4. VALIDATE POST
+
+    if (!caption && !file) {
       return NextResponse.json(
-        { success: false, error: "Please select an image." },
+        {
+          success: false,
+          error: "Please write something or select an image.",
+        },
         { status: 400 }
       );
     }
 
-    if (!allowedTypes.includes(file.type)) {
+    if (caption.length > MAX_CAPTION_LENGTH) {
       return NextResponse.json(
-        { success: false, error: "Unsupported image format." },
+        {
+          success: false,
+          error: `Caption must not exceed ${MAX_CAPTION_LENGTH} characters.`,
+        },
         { status: 400 }
       );
     }
 
-    if (file.size > 5 * 1024 * 1024) {
+    if (!["public", "friends"].includes(audience)) {
       return NextResponse.json(
-        { success: false, error: "Image must be smaller than 5 MB." },
+        {
+          success: false,
+          error: "Invalid audience selection.",
+        },
         { status: 400 }
       );
     }
 
-    // 4. Upload image buffer to Cloudinary
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const uploadedImage = await uploadToCloudinary(buffer);
+    // 5. UPLOAD IMAGE IF PROVIDED
 
-    if (!uploadedImage?.secure_url) {
-      throw new Error("Cloudinary upload succeeded without a secure_url.");
+    let imageUrl = null;
+
+    if (file && typeof file.arrayBuffer === "function") {
+      if (!allowedTypes.includes(file.type)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Unsupported image format.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (
+        file.size === 0 ||
+        file.size > MAX_FILE_SIZE
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Image must be greater than 0 and no larger than 5 MB.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (
+        !process.env.CLOUDINARY_CLOUD_NAME ||
+        !process.env.CLOUDINARY_API_KEY ||
+        !process.env.CLOUDINARY_API_SECRET
+      ) {
+        throw new Error(
+          "Cloudinary environment variables are missing."
+        );
+      }
+
+      console.log("Starting Cloudinary upload...");
+
+      const buffer = Buffer.from(
+        await file.arrayBuffer()
+      );
+
+      const uploadedImage =
+        await uploadToCloudinary(buffer);
+
+      if (!uploadedImage?.secure_url) {
+        throw new Error(
+          "Cloudinary did not return an image URL."
+        );
+      }
+
+      imageUrl = uploadedImage.secure_url;
+
+      console.log("Cloudinary upload completed.");
+    } else if (file) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid image file.",
+        },
+        { status: 400 }
+      );
     }
 
-    // 5. Save post document in Firestore
-    const postRef = await adminDb.collection("posts").add({
-      caption: String(caption).trim(),
-      image: String(uploadedImage.secure_url),
-      username,
-      profileImg,
-      userId: String(uid),
-      timestamp: FieldValue.serverTimestamp(),
-    });
+    // 6. SAVE POST TO FIRESTORE
 
-    return NextResponse.json({
-      success: true,
-      message: "Post shared successfully!",
-      postId: postRef.id,
-      image: uploadedImage.secure_url,
-    });
+    console.log("Saving post to Firestore...");
+
+    const postRef = await adminDb
+      .collection("posts")
+      .add({
+        userId: uid,
+
+        // AUTHOR INFORMATION
+        username,
+        profileImg,
+
+        // POST CONTENT
+        caption,
+        image: imageUrl,
+
+        // POST DETAILS
+        postType: imageUrl ? "photo" : "text",
+        category,
+        feeling,
+        location,
+        audience,
+
+        // CREATION DATE
+        timestamp: FieldValue.serverTimestamp(),
+      });
+
+    console.log(
+      "Post created successfully:",
+      postRef.id
+    );
+
+    // 7. RETURN RESPONSE
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: "Post shared successfully!",
+        postId: postRef.id,
+        username,
+        image: imageUrl,
+      },
+      { status: 201 }
+    );
+
   } catch (error) {
     console.error("Post creation error:", error);
 
+    if (error?.code?.startsWith?.("auth/")) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Session expired. Please sign in again.",
+        },
+        { status: 401 }
+      );
+    }
+
     if (
-      error?.code === "auth/id-token-expired" ||
-      error?.code === "auth/argument-error" ||
-      error?.code?.startsWith("auth/")
+      error?.name === "TimeoutError" ||
+      error?.http_code === 499 ||
+      error?.message?.includes("timed out")
     ) {
       return NextResponse.json(
-        { success: false, error: "Session expired. Please sign in again." },
-        { status: 401 }
-      );  
+        {
+          success: false,
+          error:
+            "Image upload timed out. Please check your internet connection and try again.",
+        },
+        { status: 504 }
+      );
     }
 
     return NextResponse.json(
       {
         success: false,
-        error: error?.message || "Unable to share post. Check the server terminal.",
+        error: error?.message || "Unable to share post.",
         code: error?.code || null,
       },
       { status: 500 }

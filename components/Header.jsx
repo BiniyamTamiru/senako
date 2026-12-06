@@ -27,6 +27,7 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "@/firebase";
 import { useModalStore } from "../store/modalStore";
+import { notifyOnFollow } from "@/lib/notifications";
 
 function HeaderInner() {
   const router = useRouter();
@@ -45,6 +46,8 @@ function HeaderInner() {
   const [busyFollowId, setBusyFollowId] = useState(null);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+
+  const isAuthPage = pathname?.startsWith("/auth");
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -206,6 +209,10 @@ function HeaderInner() {
     };
   }, []);
 
+  if (isAuthPage) {
+    return null;
+  }
+
   async function handleToggleFollow(e, targetUser) {
     e.stopPropagation();
     if (!currentUser?.uid) {
@@ -264,6 +271,11 @@ function HeaderInner() {
             followedAt: serverTimestamp(),
           }),
         ]);
+
+        await notifyOnFollow({
+          actor: { uid: currentUser.uid, username: myName, profileImg: myAvatar },
+          targetUserId: targetUser.id,
+        });
       }
     } catch (error) {
       console.error("Follow toggle error:", error);
@@ -325,7 +337,7 @@ function HeaderInner() {
   const isFriends = pathname === "/profile";
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-indigo-950/10 bg-white/95 shadow-xs backdrop-blur-md">
+    <header className="sticky top-0 z-50 w-full border-b border-indigo-950/10 bg-white/95 shadow-xs backdrop-blur-md transition-colors duration-200 dark:border-slate-800 dark:bg-slate-900/95">
       <div className="mx-auto max-w-[1380px] px-3 pt-2.5 sm:px-6">
         <div className="flex items-center justify-between gap-2 pb-2.5 sm:gap-3">
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
@@ -335,7 +347,7 @@ function HeaderInner() {
               onClick={() =>
                 window.dispatchEvent(new Event("senako:toggle-sidebar"))
               }
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-800 transition hover:bg-violet-50 hover:text-violet-700"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-800 transition hover:bg-violet-50 hover:text-violet-700 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-violet-300"
             >
               <Bars3Icon className="h-5 w-5" />
             </button>
@@ -343,7 +355,7 @@ function HeaderInner() {
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="text-left text-xl font-extrabold tracking-tight text-[#251873] sm:text-2xl"
+              className="text-left text-xl font-extrabold tracking-tight text-[#251873] dark:text-white sm:text-2xl"
             >
               Senako
             </button>
@@ -353,7 +365,7 @@ function HeaderInner() {
             ref={searchContainerRef}
             className="relative min-w-0 max-w-md flex-1"
           >
-            <MagnifyingGlassIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <MagnifyingGlassIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
 
             <input
               type="text"
@@ -365,7 +377,7 @@ function HeaderInner() {
               }}
               placeholder="Search Senako..."
               aria-label="Search Senako"
-              className="w-full rounded-full border border-slate-200/80 bg-[#F3F4F8] py-2 pl-9 pr-8 text-xs text-slate-800 outline-none transition placeholder:text-slate-500 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100 sm:text-sm"
+              className="w-full rounded-full border border-slate-200/80 bg-[#F3F4F8] py-2 pl-9 pr-8 text-xs text-slate-800 outline-none transition placeholder:text-slate-500 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-violet-500 dark:focus:bg-slate-800 dark:focus:ring-violet-950 sm:text-sm"
             />
 
             {searchTerm && (
@@ -376,14 +388,14 @@ function HeaderInner() {
                   setSearchTerm("");
                   setSearchOpen(false);
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
               >
                 <XMarkIcon className="h-3.5 w-3.5" />
               </button>
             )}
 
             {searchOpen && trimmedQuery.length > 0 && (
-              <div className="absolute left-0 right-0 top-11 z-50 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-100 bg-white p-2 shadow-2xl">
+              <div className="absolute left-0 right-0 top-11 z-50 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-100 bg-white p-2 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
                 {!hasResults ? (
                   <p className="py-6 text-center text-sm text-slate-400">
                     No results found for &ldquo;{searchTerm}&rdquo;
@@ -405,17 +417,17 @@ function HeaderInner() {
                             <div
                               key={person.id}
                               onClick={() => handleSelectUser(person.id)}
-                              className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-3 py-2 transition hover:bg-slate-50"
+                              className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-3 py-2 transition hover:bg-slate-50 dark:hover:bg-slate-800"
                             >
                               <img
                                 src={person.profileImg || "/image/logo.png"}
                                 alt={person.username}
                                 referrerPolicy="no-referrer"
-                                className="h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover"
+                                className="h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
                               />
 
                               <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-semibold text-slate-900">
+                                <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
                                   {person.username}
                                 </p>
                                 {person.subtitle && (
@@ -432,8 +444,8 @@ function HeaderInner() {
                                   onClick={(e) => handleToggleFollow(e, person)}
                                   className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition disabled:opacity-50 ${
                                     isFollowing
-                                      ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                                      : "bg-indigo-950 text-white hover:bg-indigo-900"
+                                      ? "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                      : "bg-indigo-950 text-white hover:bg-indigo-900 dark:bg-[#5B32EA] dark:hover:bg-violet-600"
                                   }`}
                                 >
                                   {isBusy
@@ -460,7 +472,7 @@ function HeaderInner() {
                             key={post.id}
                             type="button"
                             onClick={() => handleSelectPost(post.id)}
-                            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-slate-50"
+                            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800"
                           >
                             {post.image ? (
                               <img
@@ -477,10 +489,10 @@ function HeaderInner() {
                             )}
 
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-xs font-semibold text-indigo-950">
+                              <p className="truncate text-xs font-semibold text-indigo-950 dark:text-violet-300">
                                 {post.username || "Anonymous"}
                               </p>
-                              <p className="truncate text-sm text-slate-700">
+                              <p className="truncate text-sm text-slate-700 dark:text-slate-300">
                                 {post.caption || "Shared a story"}
                               </p>
                             </div>
@@ -501,11 +513,11 @@ function HeaderInner() {
                   type="button"
                   aria-label="Messages"
                   onClick={() => router.push("/messages")}
-                  className="relative flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/90 bg-slate-50 text-slate-800 transition hover:bg-slate-100"
+                  className="relative flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/90 bg-slate-50 text-slate-800 transition hover:bg-slate-100 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <ChatBubbleOvalLeftEllipsisIcon className="h-5 w-5" />
                   {unreadMessagesCount > 0 && (
-                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
+                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-slate-900">
                       {unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}
                     </span>
                   )}
@@ -539,7 +551,7 @@ function HeaderInner() {
 
         <nav
           aria-label="Primary navigation"
-          className="grid grid-cols-5 border-t border-slate-100 pt-2"
+          className="grid grid-cols-5 border-t border-slate-100 pt-2 dark:border-slate-800"
         >
           <button
             type="button"
@@ -554,20 +566,22 @@ function HeaderInner() {
               className={`flex h-9 w-11 items-center justify-center rounded-xl transition ${
                 isHome
                   ? "bg-[#4F26E2] text-white shadow-xs"
-                  : "text-slate-700 group-hover:bg-slate-100"
+                  : "text-slate-700 group-hover:bg-slate-100 dark:text-slate-300 dark:group-hover:bg-slate-800"
               }`}
             >
               <HomeSolid className="h-5 w-5" />
             </span>
             <span
               className={`text-[11px] font-semibold ${
-                isHome ? "text-[#4F26E2]" : "text-slate-700"
+                isHome
+                  ? "text-[#4F26E2] dark:text-violet-400"
+                  : "text-slate-700 dark:text-slate-300"
               }`}
             >
               Home
             </span>
             {isHome && (
-              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2]" />
+              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2] dark:bg-violet-500" />
             )}
           </button>
 
@@ -580,20 +594,22 @@ function HeaderInner() {
               className={`flex h-9 w-11 items-center justify-center rounded-xl transition ${
                 isExplore
                   ? "bg-[#4F26E2] text-white shadow-xs"
-                  : "text-slate-700 group-hover:bg-slate-100"
+                  : "text-slate-700 group-hover:bg-slate-100 dark:text-slate-300 dark:group-hover:bg-slate-800"
               }`}
             >
               <GlobeAltIcon className="h-5 w-5" />
             </span>
             <span
               className={`text-[11px] font-semibold ${
-                isExplore ? "text-[#4F26E2]" : "text-slate-700"
+                isExplore
+                  ? "text-[#4F26E2] dark:text-violet-400"
+                  : "text-slate-700 dark:text-slate-300"
               }`}
             >
               Explore
             </span>
             {isExplore && (
-              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2]" />
+              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2] dark:bg-violet-500" />
             )}
           </button>
 
@@ -607,7 +623,7 @@ function HeaderInner() {
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#4F26E2] text-white shadow-xs transition group-hover:scale-105 group-hover:bg-violet-700">
               <PlusIcon className="h-5 w-5 stroke-[2.5]" />
             </span>
-            <span className="text-[11px] font-semibold text-slate-700">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
               Create
             </span>
           </button>
@@ -625,25 +641,27 @@ function HeaderInner() {
               className={`relative flex h-9 w-11 items-center justify-center rounded-xl transition ${
                 isActivity
                   ? "bg-[#4F26E2] text-white shadow-xs"
-                  : "text-slate-700 group-hover:bg-slate-100"
+                  : "text-slate-700 group-hover:bg-slate-100 dark:text-slate-300 dark:group-hover:bg-slate-800"
               }`}
             >
               <BellIcon className="h-5 w-5" />
               {unreadNotifCount > 0 && (
-                <span className="absolute right-1.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
+                <span className="absolute right-1.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white dark:ring-slate-900">
                   {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
                 </span>
               )}
             </span>
             <span
               className={`text-[11px] font-semibold ${
-                isActivity ? "text-[#4F26E2]" : "text-slate-700"
+                isActivity
+                  ? "text-[#4F26E2] dark:text-violet-400"
+                  : "text-slate-700 dark:text-slate-300"
               }`}
             >
               Activity
             </span>
             {isActivity && (
-              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2]" />
+              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2] dark:bg-violet-500" />
             )}
           </button>
 
@@ -658,20 +676,22 @@ function HeaderInner() {
               className={`flex h-9 w-11 items-center justify-center rounded-xl transition ${
                 isFriends
                   ? "bg-[#4F26E2] text-white shadow-xs"
-                  : "text-slate-700 group-hover:bg-slate-100"
+                  : "text-slate-700 group-hover:bg-slate-100 dark:text-slate-300 dark:group-hover:bg-slate-800"
               }`}
             >
               <UsersIcon className="h-5 w-5" />
             </span>
             <span
               className={`text-[11px] font-semibold ${
-                isFriends ? "text-[#4F26E2]" : "text-slate-700"
+                isFriends
+                  ? "text-[#4F26E2] dark:text-violet-400"
+                  : "text-slate-700 dark:text-slate-300"
               }`}
             >
               Friends
             </span>
             {isFriends && (
-              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2]" />
+              <span className="absolute bottom-0 h-[3px] w-14 rounded-full bg-[#4F26E2] dark:bg-violet-500" />
             )}
           </button>
         </nav>
@@ -684,7 +704,7 @@ export default function Header() {
   return (
     <Suspense
       fallback={
-        <header className="sticky top-0 z-50 h-[112px] w-full border-b border-indigo-950/10 bg-white/95 backdrop-blur-md" />
+        <header className="sticky top-0 z-50 h-[112px] w-full border-b border-indigo-950/10 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95" />
       }
     >
       <HeaderInner />

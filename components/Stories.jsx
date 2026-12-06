@@ -1,6 +1,8 @@
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
@@ -13,14 +15,18 @@ import {
   setDoc,
   serverTimestamp,
 } from "firebase/firestore";
+
 import {
   PlusIcon,
   XMarkIcon,
   EyeIcon,
 } from "@heroicons/react/24/solid";
+
+import { ChatBubbleLeftRightIcon } from "@heroicons/react/24/outline";
 import { auth, db } from "@/firebase";
 
 export default function Stories() {
+  const router = useRouter();
   const fileInputRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
@@ -35,26 +41,38 @@ export default function Stories() {
   const [viewers, setViewers] = useState([]);
   const [showViewersList, setShowViewersList] = useState(false);
 
+  // Listen for authentication changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setAuthReady(true);
     });
+
     return () => unsubscribe();
   }, []);
 
-  // Live users map so story avatars & usernames update automatically
+  // Live users map
   useEffect(() => {
-    const unsubUsers = onSnapshot(collection(db, "users"), (snap) => {
-      const map = {};
-      snap.docs.forEach((d) => {
-        map[d.id] = d.data();
-      });
-      setUsersMap(map);
-    });
+    const unsubUsers = onSnapshot(
+      collection(db, "users"),
+      (snap) => {
+        const map = {};
+
+        snap.docs.forEach((d) => {
+          map[d.id] = d.data();
+        });
+
+        setUsersMap(map);
+      },
+      (error) => {
+        console.error("Users listener error:", error);
+      }
+    );
+
     return () => unsubUsers();
   }, []);
 
+  // Load active stories
   useEffect(() => {
     if (!authReady) return;
 
@@ -70,7 +88,11 @@ export default function Stories() {
         const groupsMap = new Map();
 
         snapshot.docs.forEach((docSnap) => {
-          const story = { id: docSnap.id, ...docSnap.data() };
+          const story = {
+            id: docSnap.id,
+            ...docSnap.data(),
+          };
+
           const key = story.userId || story.username;
 
           if (!groupsMap.has(key)) {
@@ -86,6 +108,7 @@ export default function Stories() {
         });
 
         const allGroups = Array.from(groupsMap.values());
+
         if (currentUser?.uid) {
           allGroups.sort((a, b) =>
             a.userId === currentUser.uid
@@ -106,8 +129,10 @@ export default function Stories() {
     return () => unsubscribe();
   }, [authReady, currentUser?.uid]);
 
+  // Upload story
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
+
     if (!file) return;
 
     if (!currentUser) {
@@ -137,6 +162,7 @@ export default function Stories() {
 
     try {
       setUploading(true);
+
       const idToken = await currentUser.getIdToken();
 
       const formData = new FormData();
@@ -164,14 +190,23 @@ export default function Stories() {
     }
   };
 
+  // Active story and group
   const activeGroup =
-    activeGroupIndex !== null ? groupedStories[activeGroupIndex] : null;
-  const activeStory = activeGroup?.items?.[activeItemIndex] || null;
-  const isMyStory =
-    Boolean(currentUser?.uid) && activeStory?.userId === currentUser?.uid;
+    activeGroupIndex !== null
+      ? groupedStories[activeGroupIndex]
+      : null;
 
+  const activeStory =
+    activeGroup?.items?.[activeItemIndex] || null;
+
+  const isMyStory =
+    Boolean(currentUser?.uid) &&
+    activeStory?.userId === currentUser.uid;
+
+  // Resolve user avatar
   const resolveGroupAvatar = (group) => {
     const u = usersMap[group.userId];
+
     return (
       u?.profileImage ||
       u?.photoURL ||
@@ -180,11 +215,14 @@ export default function Stories() {
     );
   };
 
+  // Resolve username
   const resolveGroupName = (group) => {
     const u = usersMap[group.userId];
+
     return u?.username || group.username || "User";
   };
 
+  // Close story viewer
   const closeViewer = () => {
     setActiveGroupIndex(null);
     setActiveItemIndex(0);
@@ -192,9 +230,34 @@ export default function Stories() {
     setViewers([]);
   };
 
+  // Navigate to the story owner's chat
+  const handleMessageStoryOwner = (e) => {
+    e.stopPropagation();
+
+    if (!currentUser?.uid || !activeStory?.userId) {
+      return;
+    }
+
+    if (activeStory.userId === currentUser.uid) {
+      return;
+    }
+
+    const recipientId = activeStory.userId;
+
+    closeViewer();
+
+    router.push(
+      `/messages?userId=${encodeURIComponent(recipientId)}`
+    );
+  };
+
+  // Next story
   const handleNext = () => {
     setShowViewersList(false);
-    if (!activeGroup) return closeViewer();
+
+    if (!activeGroup) {
+      return closeViewer();
+    }
 
     if (activeItemIndex < activeGroup.items.length - 1) {
       setActiveItemIndex((prev) => prev + 1);
@@ -206,19 +269,25 @@ export default function Stories() {
     }
   };
 
+  // Previous story
   const handlePrev = () => {
     setShowViewersList(false);
+
     if (!activeGroup) return;
 
     if (activeItemIndex > 0) {
       setActiveItemIndex((prev) => prev - 1);
     } else if (activeGroupIndex > 0) {
       const prevGroup = groupedStories[activeGroupIndex - 1];
+
       setActiveGroupIndex((prev) => prev - 1);
-      setActiveItemIndex(Math.max(0, prevGroup.items.length - 1));
+      setActiveItemIndex(
+        Math.max(0, prevGroup.items.length - 1)
+      );
     }
   };
 
+  // Story views
   useEffect(() => {
     if (!authReady || !activeStory?.id || !currentUser?.uid) {
       setViewers([]);
@@ -241,29 +310,40 @@ export default function Stories() {
             }))
           );
         },
-        (error) => console.error("Viewers listener error:", error)
+        (error) => {
+          console.error("Viewers listener error:", error);
+        }
       );
 
       return () => unsubscribe();
-    } else {
-      const viewerName =
-        currentUser.displayName ||
-        currentUser.email?.split("@")[0] ||
-        "Anonymous";
-
-      setDoc(
-        doc(db, "stories", activeStory.id, "views", currentUser.uid),
-        {
-          userId: currentUser.uid,
-          username: viewerName,
-          profileImg: currentUser.photoURL || "/default-profile.png",
-          viewedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ).catch((error) => console.error("Record view error:", error));
     }
-  }, [authReady, activeStory?.id, activeStory?.userId, currentUser]);
 
+    const viewerName =
+      currentUser.displayName ||
+      currentUser.email?.split("@")[0] ||
+      "Anonymous";
+
+    setDoc(
+      doc(db, "stories", activeStory.id, "views", currentUser.uid),
+      {
+        userId: currentUser.uid,
+        username: viewerName,
+        profileImg:
+          currentUser.photoURL || "/default-profile.png",
+        viewedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch((error) => {
+      console.error("Record view error:", error);
+    });
+  }, [
+    authReady,
+    activeStory?.id,
+    activeStory?.userId,
+    currentUser,
+  ]);
+
+  // Automatically advance story after five seconds
   useEffect(() => {
     if (!activeStory || showViewersList) return;
 
@@ -272,9 +352,18 @@ export default function Stories() {
     }, 5000);
 
     return () => clearTimeout(timer);
-  }, [activeStory?.id, activeItemIndex, activeGroupIndex, showViewersList]);
+  }, [
+    activeStory?.id,
+    activeItemIndex,
+    activeGroupIndex,
+    showViewersList,
+  ]);
 
-  const myLiveProfile = currentUser?.uid ? usersMap[currentUser.uid] : null;
+  // Current user's live profile
+  const myLiveProfile = currentUser?.uid
+    ? usersMap[currentUser.uid]
+    : null;
+
   const myLiveAvatar =
     myLiveProfile?.profileImage ||
     myLiveProfile?.photoURL ||
@@ -289,6 +378,7 @@ export default function Stories() {
 
   return (
     <>
+      {/* Stories row */}
       <div className="-mx-3 flex snap-x gap-4 overflow-x-auto px-3 pb-3 pt-1 scrollbar-none sm:mx-0 sm:px-0">
         <input
           ref={fileInputRef}
@@ -298,6 +388,7 @@ export default function Stories() {
           className="hidden"
         />
 
+        {/* Add story */}
         {currentUser && (
           <div className="flex shrink-0 flex-col items-center">
             <button
@@ -311,16 +402,19 @@ export default function Stories() {
                 alt={currentUsername}
                 className="h-full w-full rounded-full object-cover"
               />
+
               <span className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white ring-2 ring-white">
                 <PlusIcon className="h-3.5 w-3.5" />
               </span>
             </button>
+
             <span className="mt-1.5 w-16 truncate text-center text-xs font-medium text-slate-700">
               {uploading ? "Posting..." : "Add story"}
             </span>
           </div>
         )}
 
+        {/* Story avatars */}
         {groupedStories.map((group, idx) => {
           const groupAvatar = resolveGroupAvatar(group);
           const groupName = resolveGroupName(group);
@@ -345,23 +439,30 @@ export default function Stories() {
                   />
                 </div>
               </div>
+
               <span className="mt-1.5 w-16 truncate text-center text-xs text-slate-700">
-                {group.userId === currentUser?.uid ? "Your story" : groupName}
+                {group.userId === currentUser?.uid
+                  ? "Your story"
+                  : groupName}
               </span>
             </button>
           );
         })}
 
-        {authReady && !currentUser && groupedStories.length === 0 && (
-          <p className="py-4 text-sm text-slate-500">
-            No active stories right now.
-          </p>
-        )}
+        {authReady &&
+          !currentUser &&
+          groupedStories.length === 0 && (
+            <p className="py-4 text-sm text-slate-500">
+              No active stories right now.
+            </p>
+          )}
       </div>
 
+      {/* Story viewer */}
       {activeStory && activeGroup && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
           <div className="relative h-[85vh] w-full max-w-md overflow-hidden rounded-3xl bg-neutral-950 shadow-2xl">
+            {/* Story progress */}
             <div className="absolute left-3 right-3 top-3 z-20 flex gap-1.5">
               {activeGroup.items.map((item, index) => (
                 <div
@@ -377,6 +478,7 @@ export default function Stories() {
               ))}
             </div>
 
+            {/* Story header */}
             <div className="absolute left-4 right-4 top-7 z-20 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <img
@@ -384,8 +486,11 @@ export default function Stories() {
                   alt={resolveGroupName(activeGroup)}
                   className="h-9 w-9 rounded-full border border-white/40 object-cover"
                 />
+
                 <span className="text-sm font-semibold text-white drop-shadow">
-                  {isMyStory ? "Your story" : resolveGroupName(activeGroup)}
+                  {isMyStory
+                    ? "Your story"
+                    : resolveGroupName(activeGroup)}
                 </span>
               </div>
 
@@ -399,18 +504,21 @@ export default function Stories() {
               </button>
             </div>
 
+            {/* Story image */}
             <img
               src={activeStory.image}
               alt={`Story by ${resolveGroupName(activeGroup)}`}
               className="h-full w-full object-contain"
             />
 
+            {/* Story caption */}
             {activeStory.caption && !isMyStory && (
               <div className="absolute bottom-5 left-4 right-4 z-20 rounded-2xl bg-black/60 px-4 py-2.5 text-center text-sm text-white backdrop-blur-sm">
                 {activeStory.caption}
               </div>
             )}
 
+            {/* Story navigation */}
             <div className="absolute inset-0 z-10 flex">
               <div
                 onClick={handlePrev}
@@ -422,6 +530,7 @@ export default function Stories() {
               />
             </div>
 
+            {/* Own story viewers */}
             {isMyStory && (
               <button
                 type="button"
@@ -436,6 +545,19 @@ export default function Stories() {
               </button>
             )}
 
+            {/* Message story owner */}
+            {!isMyStory && currentUser && (
+              <button
+                type="button"
+                onClick={handleMessageStoryOwner}
+                className="absolute bottom-4 right-4 z-20 flex items-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg transition hover:bg-indigo-700"
+              >
+                <ChatBubbleLeftRightIcon className="h-5 w-5" />
+                Message
+              </button>
+            )}
+
+            {/* Viewers list */}
             {isMyStory && showViewersList && (
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -465,16 +587,24 @@ export default function Stories() {
                 ) : (
                   <ul className="space-y-3 overflow-y-auto pr-1">
                     {viewers.map((viewer) => (
-                      <li key={viewer.id} className="flex items-center gap-3">
+                      <li
+                        key={viewer.id}
+                        className="flex items-center gap-3"
+                      >
                         <img
-                          src={viewer.profileImg || "/default-profile.png"}
+                          src={
+                            viewer.profileImg ||
+                            "/default-profile.png"
+                          }
                           alt={viewer.username}
                           className="h-10 w-10 rounded-full border border-slate-200 object-cover"
                         />
+
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold text-slate-900">
                             {viewer.username}
                           </p>
+
                           {viewer.viewedAt?.toDate && (
                             <p className="text-xs text-slate-400">
                               {viewer.viewedAt
