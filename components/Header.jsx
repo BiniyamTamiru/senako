@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Bars3Icon,
@@ -28,7 +28,7 @@ import {
 import { auth, db } from "@/firebase";
 import { useModalStore } from "../store/modalStore";
 
-export default function Header() {
+function HeaderContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchContainerRef = useRef(null);
@@ -675,5 +675,13 @@ export default function Header() {
         </nav>
       </div>
     </header>
+  );
+}
+
+export default function Header() {
+  return (
+    <Suspense fallback={<div className="h-[104px] w-full bg-white" />}>
+      <HeaderContent />
+    </Suspense>
   );
 }
