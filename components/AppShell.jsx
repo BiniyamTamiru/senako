@@ -141,9 +141,10 @@ function AppShellInner({ children }) {
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#F6F5FC] via-[#F2F3FA] to-[#ECEEFF] text-slate-900">
       <div className="mx-auto flex max-w-[1380px]">
+        {/* DESKTOP SIDEBAR */}
         {sidebarOpen && (
           <aside className="hidden w-60 shrink-0 flex-col justify-between px-4 py-6 md:flex">
-            <nav className="space-y-1.5">
+            <nav className="sticky top-32 space-y-1.5">
               {navItems.map((item) => {
                 const IconComponent = item.active
                   ? item.activeIcon
@@ -191,22 +192,24 @@ function AppShellInner({ children }) {
           </aside>
         )}
 
+        {/* MOBILE DRAWER */}
         {mobileNavOpen && (
           <div
             onClick={() => setMobileNavOpen(false)}
-            className="fixed inset-0 z-50 flex bg-black/40 md:hidden"
+            className="fixed inset-0 z-40 flex bg-black/40 pt-[116px] md:hidden"
           >
             <aside
               onClick={(e) => e.stopPropagation()}
-              className="flex h-full w-64 flex-col justify-between bg-white p-4 shadow-2xl"
+              className="flex h-full w-64 max-w-[82vw] flex-col justify-between overflow-y-auto bg-white p-4 pb-20 shadow-2xl"
             >
               <div>
-                <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-                  <span className="text-lg font-extrabold text-indigo-950">
-                    Senako
+                <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <span className="text-sm font-bold uppercase tracking-wider text-slate-400">
+                    Menu
                   </span>
                   <button
                     type="button"
+                    aria-label="Close Sidebar"
                     onClick={() => setMobileNavOpen(false)}
                     className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
                   >
@@ -252,7 +255,7 @@ function AppShellInner({ children }) {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50"
+                  className="mt-6 flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50"
                 >
                   <ArrowRightOnRectangleIcon className="h-5 w-5" />
                   <span>Log Out</span>
@@ -273,7 +276,9 @@ export default function AppShell({ children }) {
     <Suspense
       fallback={
         <div className="min-h-screen bg-gradient-to-br from-[#F6F5FC] via-[#F2F3FA] to-[#ECEEFF] text-slate-900">
-          <div className="mx-auto max-w-[1380px] min-w-0 flex-1">{children}</div>
+          <div className="mx-auto min-w-0 max-w-[1380px] flex-1">
+            {children}
+          </div>
         </div>
       }
     >
