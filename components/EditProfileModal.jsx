@@ -110,7 +110,7 @@ export default function EditProfileModal({ isOpen, onClose, profile }) {
     formData.append("bio", profileData.bio);
     formData.append("website", profileData.website);
 
-    const response = await fetch("/api/profile-photo", {
+     const response = await fetch("/api/profile", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,

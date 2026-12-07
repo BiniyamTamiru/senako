@@ -3,8 +3,6 @@ import { v2 as cloudinary } from "cloudinary";
 import { adminAuth, adminDb } from "@/lib/firebaseAdmin";
 import { FieldValue } from "firebase-admin/firestore";
 
-export const dynamic = "force-dynamic";
-
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
@@ -13,18 +11,12 @@ cloudinary.config({
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
-const ALLOWED_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-];
+const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 export async function POST(req) {
   try {
     // 1. Verify Firebase user
     const authHeader = req.headers.get("authorization") || "";
-
     const idToken = authHeader.startsWith("Bearer ")
       ? authHeader.slice(7)
       : null;
@@ -41,15 +33,11 @@ export async function POST(req) {
 
     // 2. Read submitted profile data
     const formData = await req.formData();
-
     const file = formData.get("image");
 
     const rawUsername = (formData.get("username") || "").toString().trim();
     const username =
-      rawUsername ||
-      decoded.name ||
-      decoded.email?.split("@")[0] ||
-      "user";
+      rawUsername || decoded.name || decoded.email?.split("@")[0] || "user";
     const name = (formData.get("name") || "").toString().trim();
     const bio = (formData.get("bio") || "").toString().trim();
     const website = (formData.get("website") || "").toString().trim();
@@ -78,8 +66,7 @@ export async function POST(req) {
         );
       }
 
-      const bytes = await file.arrayBuffer();
-      const buffer = Buffer.from(bytes);
+      const buffer = Buffer.from(await file.arrayBuffer());
 
       const uploadResult = await new Promise((resolve, reject) => {
         const stream = cloudinary.uploader.upload_stream(
@@ -89,22 +76,14 @@ export async function POST(req) {
             overwrite: true,
             resource_type: "image",
             transformation: [
-              {
-                width: 400,
-                height: 400,
-                crop: "fill",
-                gravity: "face",
-              },
+              { width: 400, height: 400, crop: "fill", gravity: "face" },
             ],
           },
           (error, result) => {
-            if (error) {
-              reject(error);
-            } else if (!result?.secure_url) {
+            if (error) reject(error);
+            else if (!result?.secure_url)
               reject(new Error("Cloudinary did not return an image URL."));
-            } else {
-              resolve(result);
-            }
+            else resolve(result);
           }
         );
 
@@ -136,17 +115,12 @@ export async function POST(req) {
       .set(updatePayload, { merge: true });
 
     // 5. Update Firebase Authentication profile
-    const authUpdates = {
-      displayName: username,
-    };
-
-    if (uploadedImageUrl) {
-      authUpdates.photoURL = uploadedImageUrl;
-    }
+    const authUpdates = { displayName: username };
+    if (uploadedImageUrl) authUpdates.photoURL = uploadedImageUrl;
 
     await adminAuth.updateUser(uid, authUpdates);
 
-    // 6. Return consistent response for the frontend
+    // 6. Respond
     return NextResponse.json({
       success: true,
       message: "Profile updated successfully.",
