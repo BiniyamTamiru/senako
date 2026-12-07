@@ -30,20 +30,19 @@ import SettingsPanel from "./SettingsPanel";
 
 function ExperienceBannerCard() {
   return (
-    <div className="mt-6 overflow-hidden rounded-3xl border border-indigo-950/5 bg-gradient-to-b from-[#EAE6FF] via-[#DFD8FF] to-[#CFC4FF] p-4 text-center shadow-xs dark:border-violet-500/20 dark:from-violet-950/80 dark:via-indigo-950/80 dark:to-slate-900">
-      <div className="mx-auto mb-2.5 flex h-14 items-end justify-center gap-1.5 rounded-2xl bg-white/40 px-3 pb-2 dark:bg-white/5">
-        <span className="h-7 w-2 rounded-full bg-[#6D4AFF]/70" />
-        <span className="h-5 w-2 rounded-full bg-[#4F26E2]/80" />
-        <span className="h-6 w-2 rounded-full bg-[#6D4AFF]/70" />
-        <span className="h-4 w-2 rounded-full bg-[#4F26E2]/80" />
+    <div className="mt-4 overflow-hidden rounded-2xl border border-indigo-950/5 bg-gradient-to-b from-[#EAE6FF] via-[#DFD8FF] to-[#CFC4FF] p-3.5 text-center shadow-xs dark:border-violet-500/20 dark:from-violet-950/80 dark:via-indigo-950/80 dark:to-slate-900">
+      <div className="mx-auto mb-2 flex h-11 items-end justify-center gap-1.5 rounded-xl bg-white/45 px-3 pb-1.5 dark:bg-white/5">
+        <span className="h-6 w-2 rounded-full bg-[#6D4AFF]/75" />
+        <span className="h-4 w-2 rounded-full bg-[#4F26E2]/85" />
+        <span className="h-5 w-2 rounded-full bg-[#6D4AFF]/75" />
+        <span className="h-3.5 w-2 rounded-full bg-[#4F26E2]/85" />
       </div>
       <p className="text-sm font-extrabold leading-snug text-[#251873] dark:text-violet-200">
-        Share Your
-        <br />
-        Life Experience
+        Share Your Life Experience
       </p>
-      <p className="mt-1 text-xs font-medium text-indigo-900/75 dark:text-violet-300/80">
-        with Senako <span className="text-[#5B32EA] dark:text-violet-400">💜</span>
+      <p className="mt-0.5 text-xs font-medium text-indigo-900/75 dark:text-violet-300/80">
+        with Senako{" "}
+        <span className="text-[#5B32EA] dark:text-violet-400">💜</span>
       </p>
     </div>
   );
@@ -102,6 +101,15 @@ function AppShellInner({ children }) {
     return () =>
       window.removeEventListener("senako:toggle-sidebar", handleToggleSidebar);
   }, []);
+
+  useEffect(() => {
+    if (!mobileNavOpen || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileNavOpen]);
 
   if (isAuthPage) {
     return <>{children}</>;
@@ -200,7 +208,7 @@ function AppShellInner({ children }) {
       <div className="mx-auto flex max-w-[1380px]">
         {sidebarOpen && (
           <aside className="hidden w-60 shrink-0 px-4 py-5 md:block">
-            <div className="sticky top-20 flex max-h-[calc(100vh-5.5rem)] flex-col justify-between overflow-y-auto">
+            <div className="sticky top-[134px] flex max-h-[calc(100vh-9rem)] flex-col justify-between overflow-y-auto scrollbar-none">
               <nav className="space-y-1">
                 {navItems.map((item) => {
                   const IconComponent = item.active
@@ -237,7 +245,6 @@ function AppShellInner({ children }) {
                   );
                 })}
 
-                {/* Quick Bright / Dark Mode Switch */}
                 <button
                   type="button"
                   onClick={handleToggleQuickTheme}
@@ -278,22 +285,22 @@ function AppShellInner({ children }) {
         {mobileNavOpen && (
           <div
             onClick={() => setMobileNavOpen(false)}
-            className="fixed inset-0 z-40 flex bg-black/40 pt-16 md:hidden"
+            className="fixed inset-x-0 bottom-0 top-[126px] z-40 flex bg-slate-950/45 backdrop-blur-[1px] md:hidden"
           >
             <aside
               onClick={(e) => e.stopPropagation()}
-              className="flex h-full w-64 max-w-[82vw] flex-col justify-between overflow-y-auto bg-white p-4 pb-20 shadow-2xl dark:bg-slate-900"
+              className="flex h-full w-72 max-w-[82vw] flex-col justify-between overflow-y-auto rounded-tr-3xl border-r border-slate-200/70 bg-white p-4 pb-6 shadow-2xl scrollbar-none dark:border-slate-800 dark:bg-slate-900"
             >
               <div>
                 <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-800">
-                  <span className="text-sm font-bold uppercase tracking-wider text-slate-400">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
                     Menu
                   </span>
                   <button
                     type="button"
                     aria-label="Close Sidebar"
                     onClick={() => setMobileNavOpen(false)}
-                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="rounded-xl p-1.5 text-slate-500 transition hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
                   >
                     <XMarkIcon className="h-5 w-5" />
                   </button>
@@ -309,7 +316,7 @@ function AppShellInner({ children }) {
                         key={item.key}
                         type="button"
                         onClick={() => handleNavigate(item)}
-                        className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-medium ${
+                        className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-medium transition ${
                           item.active
                             ? "bg-[#E4DEFF] font-bold text-[#4F26E2] dark:bg-violet-950/90 dark:text-violet-300"
                             : "text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/70"
@@ -337,15 +344,17 @@ function AppShellInner({ children }) {
                   <button
                     type="button"
                     onClick={handleToggleQuickTheme}
-                    className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/70"
+                    className="flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/70"
                   >
-                    {resolvedTheme === "dark" ? (
-                      <SunIcon className="h-5 w-5 text-amber-400" />
-                    ) : (
-                      <MoonIcon className="h-5 w-5 text-slate-600" />
-                    )}
-                    <span>
-                      {resolvedTheme === "dark" ? "Bright Mode" : "Dark Mode"}
+                    <span className="flex items-center gap-3">
+                      {resolvedTheme === "dark" ? (
+                        <SunIcon className="h-5 w-5 text-amber-400" />
+                      ) : (
+                        <MoonIcon className="h-5 w-5 text-slate-600" />
+                      )}
+                      <span>
+                        {resolvedTheme === "dark" ? "Bright Mode" : "Dark Mode"}
+                      </span>
                     </span>
                   </button>
                 </nav>
@@ -357,7 +366,7 @@ function AppShellInner({ children }) {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="mt-6 flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                  className="mt-4 flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                 >
                   <ArrowRightOnRectangleIcon className="h-5 w-5" />
                   <span>Log Out</span>
