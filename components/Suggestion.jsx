@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import {
@@ -21,9 +21,16 @@ export default function Suggestion({ variant = "auto" }) {
   const [users, setUsers] = useState([]);
   const [followingIds, setFollowingIds] = useState(new Set());
   const [followerIds, setFollowerIds] = useState(new Set());
+  const [dismissedIds, setDismissedIds] = useState(new Set());
   const [showAll, setShowAll] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [loadingUsers, setLoadingUsers] = useState(true);
+  const [toastMsg, setToastMsg] = useState(null);
+
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3200);
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -109,7 +116,7 @@ export default function Suggestion({ variant = "auto" }) {
 
   async function handleToggleFollow(targetUser) {
     if (!currentUser?.uid) {
-      alert("Please sign in to follow users.");
+      showToast("Please sign in to follow users.");
       return;
     }
 
@@ -164,24 +171,31 @@ export default function Suggestion({ variant = "auto" }) {
       }
     } catch (error) {
       console.error("Follow toggle error:", error);
-      alert("Could not update follow status. Check Firestore rules.");
+      showToast("Could not update follow status.");
     } finally {
       setBusyId(null);
     }
   }
 
-  const suggestedUsers = users
-    .filter((u) => u.id !== currentUser?.uid)
-    .sort((a, b) => {
-      const aFollowsMe = followerIds.has(a.id) ? 1 : 0;
-      const bFollowsMe = followerIds.has(b.id) ? 1 : 0;
-      return bFollowsMe - aFollowsMe;
-    });
+  const handleDismiss = (e, userId) => {
+    e.stopPropagation();
+    setDismissedIds((prev) => new Set(prev).add(userId));
+  };
+
+  const suggestedUsers = useMemo(() => {
+    return users
+      .filter((u) => u.id !== currentUser?.uid && !dismissedIds.has(u.id))
+      .sort((a, b) => {
+        const aFollowsMe = followerIds.has(a.id) ? 1 : 0;
+        const bFollowsMe = followerIds.has(b.id) ? 1 : 0;
+        return bFollowsMe - aFollowsMe;
+      });
+  }, [users, currentUser?.uid, dismissedIds, followerIds]);
 
   const visibleUsers = showAll ? suggestedUsers : suggestedUsers.slice(0, 6);
 
   const getFollowLabel = (targetId, isBusy) => {
-    if (isBusy) return "...";
+    if (isBusy) return "Updating...";
     const isFollowing = followingIds.has(targetId);
     const followsMe = followerIds.has(targetId);
 
@@ -191,36 +205,85 @@ export default function Suggestion({ variant = "auto" }) {
     return "Follow";
   };
 
+  const getRelationshipBadge = (person, isFollowing, followsMe) => {
+    if (isFollowing && followsMe) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          Mutual
+        </span>
+      );
+    }
+    if (followsMe) {
+      return (
+        <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+          Follows you
+        </span>
+      );
+    }
+    return (
+      <span className="block truncate text-xs text-slate-500">
+        {person.subtitle}
+      </span>
+    );
+  };
+
   if (!loadingUsers && visibleUsers.length === 0) {
     return null;
   }
 
   return (
-    <section className="w-full">
+    <section className="relative w-full" aria-label="Suggested users">
+      {/* NON-BLOCKING TOAST */}
+      {toastMsg && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full bg-slate-900/95 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur-md transition-all"
+        >
+          {toastMsg}
+        </div>
+      )}
+
       {/* MOBILE CAROUSEL VIEW (< md) */}
       {(variant === "auto" || variant === "mobile") && (
-        <div className="my-4 rounded-3xl border border-indigo-950/5 bg-white p-4 shadow-sm md:hidden">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-800">
-              Suggested for you
-            </h3>
+        <div className="my-4 rounded-3xl border border-slate-200/80 bg-white/90 p-4 shadow-[0_2px_16px_-4px_rgba(15,23,42,0.06)] backdrop-blur-sm md:hidden">
+          <div className="mb-3.5 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold tracking-tight text-slate-900">
+                Suggested for you
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                People you might want to connect with
+              </p>
+            </div>
+
             {suggestedUsers.length > 6 && (
               <button
                 type="button"
                 onClick={() => setShowAll((prev) => !prev)}
-                className="text-xs font-semibold text-indigo-600"
+                className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-600 transition hover:bg-indigo-100 active:scale-95"
               >
-                {showAll ? "Show less" : "See all"}
+                {showAll ? "Show less" : `See all (${suggestedUsers.length})`}
               </button>
             )}
           </div>
 
           {loadingUsers ? (
-            <p className="py-3 text-xs text-slate-400">
-              Loading suggestions...
-            </p>
+            <div className="flex gap-3 overflow-hidden">
+              {[...Array(3)].map((_, idx) => (
+                <div
+                  key={idx}
+                  className="flex w-36 shrink-0 animate-pulse flex-col items-center rounded-2xl border border-slate-100 bg-slate-50 p-3.5"
+                >
+                  <div className="h-14 w-14 rounded-full bg-slate-200" />
+                  <div className="mt-3 h-3.5 w-20 rounded bg-slate-200" />
+                  <div className="mt-1.5 h-2.5 w-16 rounded bg-slate-200" />
+                  <div className="mt-4 h-8 w-full rounded-xl bg-slate-200" />
+                </div>
+              ))}
+            </div>
           ) : (
-            <div className="flex snap-x gap-3 overflow-x-auto pb-1 scrollbar-none">
+            <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 scrollbar-none">
               {visibleUsers.map((person) => {
                 const isFollowing = followingIds.has(person.id);
                 const followsMe = followerIds.has(person.id);
@@ -229,39 +292,63 @@ export default function Suggestion({ variant = "auto" }) {
                 return (
                   <div
                     key={person.id}
-                    className="flex w-36 shrink-0 snap-start flex-col items-center rounded-2xl border border-slate-100 bg-slate-50/70 p-3 text-center"
+                    className="group relative flex w-36 shrink-0 snap-start flex-col items-center justify-between rounded-2xl border border-slate-200/70 bg-gradient-to-b from-slate-50/60 to-white p-3.5 text-center shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md"
                   >
-                    <div
-                      onClick={() => router.push(`/profile/${person.id}`)}
-                      className="flex w-full cursor-pointer flex-col items-center"
+                    {/* Dismiss Button */}
+                    <button
+                      type="button"
+                      onClick={(e) => handleDismiss(e, person.id)}
+                      aria-label={`Dismiss ${person.username}`}
+                      className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-600"
                     >
-                      <img
-                        className="h-14 w-14 rounded-full border border-indigo-100 object-cover"
-                        src={person.profileImg || "/default-profile.png"}
-                        alt={person.username}
-                      />
+                      <svg
+                        className="h-3 w-3"
+                        viewBox="0 0 20 20"
+                        fill="currentColor"
+                      >
+                        <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+                      </svg>
+                    </button>
 
-                      <p className="mt-2 w-full truncate text-sm font-semibold text-slate-900 hover:underline">
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/profile/${person.id}`)}
+                      className="flex w-full cursor-pointer flex-col items-center focus:outline-none"
+                    >
+                      <div
+                        className={`rounded-full p-[2px] ${
+                          followsMe
+                            ? "bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500"
+                            : "bg-slate-200/80"
+                        }`}
+                      >
+                        <img
+                          className="h-14 w-14 rounded-full border-2 border-white object-cover"
+                          src={person.profileImg || "/default-profile.png"}
+                          onError={(e) => {
+                            e.currentTarget.src = "/default-profile.png";
+                          }}
+                          alt={person.username}
+                        />
+                      </div>
+
+                      <p className="mt-2.5 w-full truncate text-sm font-semibold text-slate-900 group-hover:text-indigo-950">
                         {person.username}
                       </p>
 
-                      <p className="mt-0.5 w-full truncate text-[11px] text-slate-500">
-                        {followsMe && !isFollowing
-                          ? "Follows you"
-                          : isFollowing && followsMe
-                          ? "Follows each other"
-                          : person.subtitle}
-                      </p>
-                    </div>
+                      <div className="mt-1 flex h-5 w-full items-center justify-center">
+                        {getRelationshipBadge(person, isFollowing, followsMe)}
+                      </div>
+                    </button>
 
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => handleToggleFollow(person)}
-                      className={`mt-3 min-h-[34px] w-full rounded-xl px-3 text-xs font-semibold transition active:scale-95 disabled:opacity-50 ${
+                      className={`mt-3 min-h-[34px] w-full rounded-xl px-3 text-xs font-semibold transition-all duration-150 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 ${
                         isFollowing
-                          ? "bg-slate-200/80 text-slate-800 hover:bg-slate-300/70"
-                          : "bg-indigo-950 text-white hover:bg-indigo-900"
+                          ? "border border-slate-200 bg-slate-100/90 text-slate-700 hover:bg-slate-200/80"
+                          : "bg-indigo-600 text-white shadow-xs hover:bg-indigo-700"
                       }`}
                     >
                       {getFollowLabel(person.id, isBusy)}
@@ -276,15 +363,17 @@ export default function Suggestion({ variant = "auto" }) {
 
       {/* DESKTOP SIDEBAR VIEW (md+) */}
       {(variant === "auto" || variant === "desktop") && (
-        <div className="mt-4 hidden md:block">
-          <div className="mb-4 mt-3 flex items-center justify-between text-sm">
-            <h3 className="font-bold text-gray-400">Suggestions for you</h3>
+        <div className="mt-4 hidden rounded-2xl border border-slate-200/70 bg-white/90 p-4 shadow-[0_2px_16px_-4px_rgba(15,23,42,0.05)] backdrop-blur-sm md:block">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Suggestions for you
+            </h3>
 
             {suggestedUsers.length > 6 && (
               <button
                 type="button"
                 onClick={() => setShowAll((prev) => !prev)}
-                className="font-semibold text-gray-600 transition hover:text-gray-900"
+                className="text-xs font-semibold text-indigo-600 transition hover:text-indigo-800"
               >
                 {showAll ? "Show less" : "See all"}
               </button>
@@ -292,58 +381,100 @@ export default function Suggestion({ variant = "auto" }) {
           </div>
 
           {loadingUsers ? (
-            <p className="py-2 text-sm text-gray-400">Loading suggestions...</p>
-          ) : (
-            visibleUsers.map((person) => {
-              const isFollowing = followingIds.has(person.id);
-              const followsMe = followerIds.has(person.id);
-              const isBusy = busyId === person.id;
-
-              return (
+            <div className="space-y-3 py-1">
+              {[...Array(4)].map((_, idx) => (
                 <div
-                  key={person.id}
-                  className="mt-3 flex items-center justify-between gap-3"
+                  key={idx}
+                  className="flex animate-pulse items-center justify-between gap-3"
                 >
-                  <div
-                    onClick={() => router.push(`/profile/${person.id}`)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
-                  >
-                    <img
-                      className="h-10 w-10 shrink-0 rounded-full border border-gray-200 object-cover p-[2px]"
-                      src={person.profileImg || "/default-profile.png"}
-                      alt={person.username}
-                    />
-
-                    <div className="min-w-0 flex-1">
-                      <h2 className="truncate text-sm font-semibold text-gray-900 hover:underline">
-                        {person.username}
-                      </h2>
-
-                      <h3 className="truncate text-xs text-gray-400">
-                        {followsMe && !isFollowing
-                          ? "Follows you"
-                          : isFollowing && followsMe
-                          ? "Follows each other"
-                          : person.subtitle}
-                      </h3>
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-full bg-slate-200" />
+                    <div className="space-y-1.5">
+                      <div className="h-3.5 w-24 rounded bg-slate-200" />
+                      <div className="h-2.5 w-16 rounded bg-slate-200" />
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => handleToggleFollow(person)}
-                    className={`shrink-0 text-xs font-semibold transition disabled:opacity-50 ${
-                      isFollowing
-                        ? "rounded-full bg-gray-100 px-3 py-1.5 text-gray-700 hover:bg-gray-200"
-                        : "rounded-full bg-indigo-50 px-3 py-1.5 text-indigo-700 hover:bg-indigo-100"
-                    }`}
-                  >
-                    {getFollowLabel(person.id, isBusy)}
-                  </button>
+                  <div className="h-7 w-16 rounded-full bg-slate-200" />
                 </div>
-              );
-            })
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {visibleUsers.map((person) => {
+                const isFollowing = followingIds.has(person.id);
+                const followsMe = followerIds.has(person.id);
+                const isBusy = busyId === person.id;
+
+                return (
+                  <div
+                    key={person.id}
+                    className="group flex items-center justify-between gap-2.5 rounded-xl p-1.5 transition-colors hover:bg-slate-50"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/profile/${person.id}`)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left focus:outline-none"
+                    >
+                      <div
+                        className={`shrink-0 rounded-full p-[1.5px] ${
+                          followsMe
+                            ? "bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500"
+                            : "bg-slate-200"
+                        }`}
+                      >
+                        <img
+                          className="h-10 w-10 rounded-full border-2 border-white object-cover"
+                          src={person.profileImg || "/default-profile.png"}
+                          onError={(e) => {
+                            e.currentTarget.src = "/default-profile.png";
+                          }}
+                          alt={person.username}
+                        />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-900 group-hover:text-indigo-700">
+                          {person.username}
+                        </p>
+                        <div className="mt-0.5">
+                          {getRelationshipBadge(person, isFollowing, followsMe)}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleFollow(person)}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-150 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 ${
+                          isFollowing
+                            ? "bg-slate-100 text-slate-700 hover:bg-slate-200/80"
+                            : "bg-indigo-600 text-white shadow-xs hover:bg-indigo-700"
+                        }`}
+                      >
+                        {getFollowLabel(person.id, isBusy)}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => handleDismiss(e, person.id)}
+                        aria-label={`Dismiss ${person.username}`}
+                        className="flex h-6 w-6 items-center justify-center rounded-full text-slate-300 opacity-0 transition hover:bg-slate-200/70 hover:text-slate-600 group-hover:opacity-100 focus:opacity-100"
+                      >
+                        <svg
+                          className="h-3.5 w-3.5"
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                        >
+                          <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}

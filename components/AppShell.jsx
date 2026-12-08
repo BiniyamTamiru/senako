@@ -25,6 +25,7 @@ import {
   Cog6ToothIcon as CogSolid,
 } from "@heroicons/react/24/solid";
 import { auth, db } from "@/firebase";
+import { useTrackPresence } from "@/hooks/usePresence";
 import { useTheme } from "./ThemeProvider";
 import SettingsPanel from "./SettingsPanel";
 
@@ -58,6 +59,9 @@ function AppShellInner({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState(64);
+
+  useTrackPresence(currentUser);
 
   const isAuthPage = pathname?.startsWith("/auth");
   const currentTab = searchParams?.get("tab");
@@ -69,6 +73,30 @@ function AppShellInner({ children }) {
     });
     return () => unsub();
   }, []);
+
+  // Measure actual rendered <header> height so sidebar/drawer never overlaps or leaves a gap
+  useEffect(() => {
+    if (typeof window === "undefined" || isAuthPage) return;
+
+    function updateHeaderHeight() {
+      const headerEl = document.querySelector("header");
+      if (headerEl) {
+        const rect = headerEl.getBoundingClientRect();
+        if (rect.height > 0) {
+          setHeaderHeight(Math.round(rect.height));
+        }
+      }
+    }
+
+    updateHeaderHeight();
+    const timer = setTimeout(updateHeaderHeight, 100);
+    window.addEventListener("resize", updateHeaderHeight);
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("resize", updateHeaderHeight);
+    };
+  }, [pathname, mobileNavOpen, isAuthPage]);
 
   useEffect(() => {
     if (!currentUser?.uid) {
@@ -115,7 +143,7 @@ function AppShellInner({ children }) {
     return <>{children}</>;
   }
 
- function handleNavigate(item) {
+  function handleNavigate(item) {
     setMobileNavOpen(false);
     if (item.requiresAuth && !currentUser) {
       router.push("/auth/signin");
@@ -127,7 +155,9 @@ function AppShellInner({ children }) {
       params.set("settings", "1");
       const queryStr = params.toString();
       const targetPath = pathname || "/";
-      router.push(queryStr ? `${targetPath}?${queryStr}` : `${targetPath}?settings=1`);
+      router.push(
+        queryStr ? `${targetPath}?${queryStr}` : `${targetPath}?settings=1`
+      );
       return;
     }
 
@@ -210,12 +240,17 @@ function AppShellInner({ children }) {
     },
   ];
 
+  const desktopStickyTop = headerHeight + 12;
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#F3F1FC] via-[#EEF0FA] to-[#E6E8FC] text-slate-900 transition-colors duration-200 dark:from-slate-950 dark:via-slate-950 dark:to-indigo-950/40 dark:text-slate-100">
       <div className="mx-auto flex max-w-[1380px]">
         {sidebarOpen && (
           <aside className="hidden w-60 shrink-0 px-4 py-5 md:block">
-            <div className="sticky top-[134px] flex max-h-[calc(100vh-9rem)] flex-col justify-between overflow-y-auto scrollbar-none">
+            <div
+              style={{ top: `${desktopStickyTop}px` }}
+              className="sticky flex max-h-[calc(100vh-9rem)] flex-col justify-between overflow-y-auto scrollbar-none"
+            >
               <nav className="space-y-1">
                 {navItems.map((item) => {
                   const IconComponent = item.active
@@ -291,8 +326,9 @@ function AppShellInner({ children }) {
 
         {mobileNavOpen && (
           <div
+            style={{ top: `${headerHeight}px` }}
             onClick={() => setMobileNavOpen(false)}
-            className="fixed inset-x-0 bottom-0 top-[126px] z-40 flex bg-slate-950/45 backdrop-blur-[1px] md:hidden"
+            className="fixed inset-x-0 bottom-0 z-40 flex bg-slate-950/45 backdrop-blur-[1px] md:hidden"
           >
             <aside
               onClick={(e) => e.stopPropagation()}
