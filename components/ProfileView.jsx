@@ -33,6 +33,7 @@ import { auth, db } from "@/firebase";
 import { useModalStore } from "../store/modalStore";
 import Post from "@/components/post";
 import EditProfileModal from "@/components/EditProfileModal";
+import OnlineIndicator from "@/components/OnlineIndicator";
 
 const focusRing =
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B32EA] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-900";
@@ -657,19 +658,27 @@ export default function ProfileView({ targetUserId = null }) {
         <div className="px-5 pb-2 sm:px-7">
           {/* Avatar row with actions */}
           <div className="flex items-end justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => setAvatarModalOpen(true)}
-              title="View full profile picture"
-              className={`group relative -mt-12 h-24 w-24 shrink-0 overflow-hidden rounded-full border-4 border-white bg-slate-100 shadow-lg sm:-mt-14 sm:h-28 sm:w-28 dark:border-slate-900 dark:bg-slate-800 ${focusRing}`}
-            >
-              <img
-                src={displayAvatar}
-                alt={displayName}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover transition group-hover:brightness-95"
+            <div className="relative -mt-12 shrink-0 sm:-mt-14">
+              <button
+                type="button"
+                onClick={() => setAvatarModalOpen(true)}
+                title="View full profile picture"
+                className={`group relative block h-24 w-24 overflow-hidden rounded-full border-4 border-white bg-slate-100 shadow-lg sm:h-28 sm:w-28 dark:border-slate-900 dark:bg-slate-800 ${focusRing}`}
+              >
+                <img
+                  src={displayAvatar}
+                  alt={displayName}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover transition group-hover:brightness-95"
+                />
+              </button>
+              <OnlineIndicator
+                userId={resolvedUid}
+                variant="dot"
+                size="lg"
+                className="absolute bottom-1 right-1"
               />
-            </button>
+            </div>
 
             {isOwnProfile ? (
               <div className="flex items-center gap-2 pt-3">
@@ -742,6 +751,11 @@ export default function ProfileView({ targetUserId = null }) {
             <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
               @{handleName}
             </p>
+            <OnlineIndicator
+              userId={resolvedUid}
+              variant="text"
+              className="mt-1"
+            />
           </div>
 
           {/* Bio & website */}

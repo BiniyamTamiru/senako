@@ -33,6 +33,9 @@ import {
 
 import { auth, db } from "@/firebase";
 import Header from "@/components/Header";
+import OnlineIndicator, {
+  AvatarWithStatus,
+} from "@/components/OnlineIndicator";
 
 /* -------------------------------------------------------------------------- */
 /*  EMOJI PICKER (core emoji-mart, no React wrapper, works with React 19)     */
@@ -908,11 +911,12 @@ function MessagesContent() {
               >
                 <div className="rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-indigo-600 p-[2.5px] transition group-hover:scale-105">
                   <div className="rounded-full bg-white p-[2px] dark:bg-slate-900">
-                    <img
-                      src={group.profileImg || "/image/logo.png"}
+                    <AvatarWithStatus
+                      userId={group.userId}
+                      src={group.profileImg}
                       alt={group.username}
-                      referrerPolicy="no-referrer"
-                      className="h-14 w-14 rounded-full object-cover"
+                      sizeClass="h-14 w-14"
+                      dotSize="sm"
                     />
                   </div>
                 </div>
@@ -996,11 +1000,12 @@ function MessagesContent() {
                           : "hover:bg-slate-50 dark:hover:bg-slate-800/70"
                       }`}
                     >
-                      <img
-                        src={meta.profileImg || "/image/logo.png"}
+                      <AvatarWithStatus
+                        userId={otherId}
+                        src={meta.profileImg}
                         alt={meta.username || "User"}
-                        referrerPolicy="no-referrer"
-                        className="h-12 w-12 shrink-0 rounded-full object-cover"
+                        sizeClass="h-12 w-12"
+                        dotSize="md"
                       />
 
                       <div className="min-w-0 flex-1">
@@ -1095,19 +1100,21 @@ function MessagesContent() {
                       onClick={() => router.push(`/profile/${activePeerId}`)}
                       className="flex min-w-0 items-center gap-3 text-left"
                     >
-                      <img
+                      <AvatarWithStatus
+                        userId={activePeerId}
                         src={peerAvatar}
                         alt={peerName}
-                        referrerPolicy="no-referrer"
-                        className="h-10 w-10 shrink-0 rounded-full object-cover"
+                        sizeClass="h-10 w-10"
+                        dotSize="md"
                       />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
                           {peerName}
                         </p>
-                        <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                          Tap to view profile
-                        </p>
+                        <OnlineIndicator
+                          userId={activePeerId}
+                          variant="text"
+                        />
                       </div>
                     </button>
                   </div>
@@ -1126,10 +1133,13 @@ function MessagesContent() {
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-4 sm:px-6">
                   {messages.length === 0 ? (
                     <div className="flex flex-1 flex-col items-center justify-center text-center">
-                      <img
+                      <AvatarWithStatus
+                        userId={activePeerId}
                         src={peerAvatar}
                         alt={peerName}
-                        className="mb-3 h-16 w-16 rounded-full border-4 border-white object-cover shadow-sm dark:border-slate-800"
+                        sizeClass="mb-3 h-16 w-16"
+                        dotSize="lg"
+                        imgClassName="border-4 border-white shadow-sm dark:border-slate-800"
                       />
                       <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
                         Say hello to {peerName}
@@ -1197,10 +1207,12 @@ function MessagesContent() {
                               {!isMine && (
                                 <div className="h-7 w-7 shrink-0">
                                   {isLastInGroup && (
-                                    <img
+                                    <AvatarWithStatus
+                                      userId={activePeerId}
                                       src={peerAvatar}
                                       alt={peerName}
-                                      className="h-7 w-7 rounded-full object-cover"
+                                      sizeClass="h-7 w-7"
+                                      dotSize="sm"
                                     />
                                   )}
                                 </div>
@@ -1454,10 +1466,12 @@ function MessagesContent() {
 
               <div className="flex items-center justify-between px-4 py-2">
                 <div className="flex items-center gap-2.5">
-                  <img
-                    src={activeGroup.profileImg || "/image/logo.png"}
+                  <AvatarWithStatus
+                    userId={activeGroup.userId}
+                    src={activeGroup.profileImg}
                     alt={activeGroup.username}
-                    className="h-9 w-9 rounded-full object-cover"
+                    sizeClass="h-9 w-9"
+                    dotSize="sm"
                   />
                   <span className="text-sm font-bold">
                     {isMyStory ? "Your story" : activeGroup.username}
@@ -1501,10 +1515,12 @@ function MessagesContent() {
                             key={v.id}
                             className="flex items-center gap-2.5 rounded-xl bg-slate-800 p-2.5"
                           >
-                            <img
-                              src={v.profileImg || "/image/logo.png"}
+                            <AvatarWithStatus
+                              userId={v.userId || v.id}
+                              src={v.profileImg}
                               alt={v.username || "Viewer"}
-                              className="h-8 w-8 rounded-full object-cover"
+                              sizeClass="h-8 w-8"
+                              dotSize="sm"
                             />
                             <span className="text-xs font-medium">
                               {v.username || "Viewer"}

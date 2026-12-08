@@ -51,6 +51,7 @@ import {
 
 import Moment from "react-moment";
 import UpdatePost from "./updatePost";
+import { AvatarWithStatus } from "@/components/OnlineIndicator";
 
 // --------------------------------------------------
 // EMOJI HELPERS
@@ -816,14 +817,13 @@ export default function Post({
           className="shrink-0"
           aria-label={`Open ${liveAuthorName}'s profile`}
         >
-          <img
+          <AvatarWithStatus
+            userId={userId}
             src={liveAuthorAvatar}
             alt={liveAuthorName}
-            referrerPolicy="no-referrer"
-            onError={(e) => {
-              e.currentTarget.src = "/image/logo.png";
-            }}
-            className="h-11 w-11 rounded-full object-cover ring-2 ring-indigo-100 dark:ring-slate-700"
+            sizeClass="h-11 w-11"
+            dotSize="md"
+            imgClassName="ring-2 ring-indigo-100 dark:ring-slate-700"
           />
         </button>
 
@@ -1122,11 +1122,12 @@ export default function Post({
                     className="shrink-0"
                     aria-label={`Open ${data.username || "user"}'s profile`}
                   >
-                    <img
-                      src={data.userImage || "/image/logo.png"}
+                    <AvatarWithStatus
+                      userId={data.userId}
+                      src={data.userImage}
                       alt={data.username || "User"}
-                      referrerPolicy="no-referrer"
-                      className="h-8 w-8 rounded-full object-cover"
+                      sizeClass="h-8 w-8"
+                      dotSize="sm"
                     />
                   </button>
 
@@ -1205,11 +1206,12 @@ export default function Post({
           )}
 
           <form onSubmit={sendComment} className="flex items-center gap-2.5">
-            <img
+            <AvatarWithStatus
+              userId={uid}
               src={actorImage}
               alt="You"
-              referrerPolicy="no-referrer"
-              className="h-9 w-9 shrink-0 rounded-full object-cover"
+              sizeClass="h-9 w-9"
+              dotSize="sm"
             />
 
             <input
@@ -1380,15 +1382,12 @@ export default function Post({
                       }}
                       className="flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
-                      <img
-                        src={
-                          person.profileImg ||
-                          person.userImage ||
-                          "/image/logo.png"
-                        }
+                      <AvatarWithStatus
+                        userId={person.userId || person.id}
+                        src={person.profileImg || person.userImage}
                         alt={person.username || "User"}
-                        referrerPolicy="no-referrer"
-                        className="h-11 w-11 rounded-full object-cover"
+                        sizeClass="h-11 w-11"
+                        dotSize="md"
                       />
 
                       <div className="min-w-0 flex-1">

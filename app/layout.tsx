@@ -5,7 +5,9 @@ import AuthProvider from "./AuthProvider";
 import ThemeProvider from "@/components/ThemeProvider";
 import AppShell from "@/components/AppShell";
 import UploadModal from "@/components/UploadModal";
+import PresenceProvider from "@/components/PresenceProvider";
 import "./globals.css";
+import PresenceDebug from "@/components/PresenceDebug";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -34,10 +36,13 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col font-sans bg-[#F3F1FC] text-slate-900 transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
         <ThemeProvider>
           <AuthProvider>
-            <AppShell>{children}</AppShell>
-            <Suspense fallback={null}>
-              <UploadModal />
-            </Suspense>
+            <PresenceProvider>
+              <AppShell>{children}</AppShell>
+              <PresenceDebug />
+              <Suspense fallback={null}>
+                <UploadModal />
+              </Suspense>
+            </PresenceProvider>
           </AuthProvider>
         </ThemeProvider>
       </body>

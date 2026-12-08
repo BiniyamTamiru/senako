@@ -1,7 +1,21 @@
 import { initializeApp, getApp, getApps } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { getFirestore, initializeFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
+import { getDatabase, forceLongPolling } from "firebase/database";
+
+function cleanDatabaseURL(raw) {
+  const value = (raw || "").trim().replace(/^["']|["']$/g, "");
+  if (!value) return undefined;
+  try {
+    return new URL(value).origin; // keeps https://host only
+  } catch {
+    console.error("Invalid NEXT_PUBLIC_FIREBASE_DATABASE_URL:", JSON.stringify(value));
+    return undefined;
+  }
+}
+
+const databaseURL = cleanDatabaseURL(process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL);
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -10,18 +24,22 @@ const firebaseConfig = {
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  databaseURL,
 };
 
-// Initialize Firebase
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// Debug Firebase configuration
-console.log("Firebase Project ID:", app.options.projectId);
+let db;
+try {
+  db = initializeFirestore(app, { experimentalForceLongPolling: true });
+} catch {
+  db = getFirestore(app);
+}
 
-// Initialize Firebase services
+forceLongPolling(); // must run before getDatabase()
+const rtdb = databaseURL ? getDatabase(app, databaseURL) : getDatabase(app);
+
 const auth = getAuth(app);
-const db = getFirestore(app);
 const storage = getStorage(app);
 
-// Export Firebase services
-export { app, auth, db, storage };
+export { app, auth, db, storage, rtdb };
