@@ -1,4 +1,3 @@
-
 "use client";
 
 import React, { Suspense, useEffect, useRef, useState } from "react";
@@ -18,7 +17,6 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-
 import {
   ArrowLeftIcon,
   PaperAirplaneIcon,
@@ -28,20 +26,146 @@ import {
   EyeIcon,
   MagnifyingGlassIcon,
   EllipsisHorizontalIcon,
-  PhotoIcon,
+  PaperClipIcon,
   FaceSmileIcon,
-  CheckIcon,
+  DocumentIcon,
 } from "@heroicons/react/24/outline";
 
 import { auth, db } from "@/firebase";
 import Header from "@/components/Header";
 
+/* -------------------------------------------------------------------------- */
+/*  EMOJI PICKER (core emoji-mart, no React wrapper, works with React 19)     */
+/* -------------------------------------------------------------------------- */
+
+function EmojiPicker({ onEmojiSelect, theme }) {
+  const containerRef = useRef(null);
+  const callbackRef = useRef(onEmojiSelect);
+
+  // Always call the latest handler without rebuilding the picker
+  useEffect(() => {
+    callbackRef.current = onEmojiSelect;
+  }, [onEmojiSelect]);
+
+  useEffect(() => {
+    let picker = null;
+    let cancelled = false;
+
+    async function load() {
+      const [{ Picker }, { default: data }] = await Promise.all([
+        import("emoji-mart"),
+        import("@emoji-mart/data"),
+      ]);
+
+      if (cancelled || !containerRef.current) return;
+
+      picker = new Picker({
+        data,
+        set: "native",
+        theme,
+        onEmojiSelect: (emoji) => callbackRef.current?.(emoji),
+        previewPosition: "none",
+        skinTonePosition: "search",
+        navPosition: "bottom",
+        perLine: 8,
+        maxFrequentRows: 2,
+        emojiButtonSize: 38,
+        emojiSize: 26,
+        autoFocus: true,
+      });
+
+      containerRef.current.appendChild(picker);
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+      if (picker && picker.parentNode) {
+        picker.parentNode.removeChild(picker);
+      }
+    };
+  }, [theme]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="flex min-h-[360px] min-w-[320px] items-center justify-center bg-white text-xs text-slate-400 dark:bg-slate-800"
+    />
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  APPLE / TELEGRAM STYLE EMOJI                                              */
+/* -------------------------------------------------------------------------- */
+
+const EMOJI_CDN =
+  "https://cdn.jsdelivr.net/npm/emoji-datasource-apple@15.0.1/img/apple/64";
+
+// Matches flags, keycaps, and emoji (with skin tones and ZWJ sequences)
+const EMOJI_SPLIT_RE =
+  /(\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)*(?:\u200D\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)*)*)/u;
+
+function AppleEmoji({ char }) {
+  const [stage, setStage] = useState(0);
+
+  const codes = Array.from(char).map((c) =>
+    c.codePointAt(0).toString(16).padStart(4, "0")
+  );
+  const names = Array.from(
+    new Set([codes.join("-"), codes.filter((c) => c !== "fe0f").join("-")])
+  );
+
+  // If the image is missing, fall back to the phone's own emoji
+  if (stage >= names.length) return <span>{char}</span>;
+
+  return (
+    <img
+      src={`${EMOJI_CDN}/${names[stage]}.png`}
+      alt={char}
+      draggable={false}
+      loading="lazy"
+      onError={() => setStage((s) => s + 1)}
+      className="inline-block h-[1.3em] w-[1.3em] select-none align-[-0.32em]"
+    />
+  );
+}
+
+function EmojiText({ text }) {
+  if (!text) return null;
+
+  return text
+    .split(EMOJI_SPLIT_RE)
+    .map((part, i) =>
+      i % 2 === 1 ? <AppleEmoji key={i} char={part} /> : part
+    );
+}
+
+// Returns the emoji count if the message is ONLY emojis (max 3), otherwise 0
+function getEmojiOnlyCount(text) {
+  if (!text) return 0;
+
+  const parts = text.split(EMOJI_SPLIT_RE);
+  let count = 0;
+
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) count++;
+    else if (parts[i].trim() !== "") return 0;
+  }
+
+  return count >= 1 && count <= 3 ? count : 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  HELPERS                                                                   */
+/* -------------------------------------------------------------------------- */
+
 function getConversationId(uidA, uidB) {
   return [uidA, uidB].sort().join("_");
 }
 
-function formatMessageTime(timestamp) {
-  if (!timestamp) return "Sending...";
+function toDate(timestamp) {
+  if (!timestamp) return null;
 
   const date =
     typeof timestamp?.toDate === "function"
@@ -50,27 +174,53 @@ function formatMessageTime(timestamp) {
       ? timestamp
       : new Date(timestamp);
 
-  if (Number.isNaN(date.getTime())) return "";
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function isSameDay(a, b) {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+function formatClock(timestamp) {
+  const date = toDate(timestamp);
+  if (!date) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatListTime(timestamp) {
+  const date = toDate(timestamp);
+  if (!date) return "";
+
+  if (isSameDay(date, new Date())) return formatClock(date);
+
+  return date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function formatDayLabel(timestamp) {
+  const date = toDate(timestamp);
+  if (!date) return "Today";
 
   const now = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(now.getDate() - 1);
 
-  const isSameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-
-  if (isSameDay) {
-    return date.toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }
+  if (isSameDay(date, now)) return "Today";
+  if (isSameDay(date, yesterday)) return "Yesterday";
 
   return date.toLocaleDateString([], {
-    month: "short",
+    weekday: "long",
+    month: "long",
     day: "numeric",
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/*  PAGE                                                                      */
+/* -------------------------------------------------------------------------- */
 
 function MessagesContent() {
   const router = useRouter();
@@ -78,8 +228,11 @@ function MessagesContent() {
   const initialPeerId = searchParams.get("userId");
 
   const fileInputRef = useRef(null);
+  const attachmentInputRef = useRef(null);
   const bottomRef = useRef(null);
   const messageInputRef = useRef(null);
+  const emojiBoxRef = useRef(null);
+  const emojiButtonRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -92,6 +245,10 @@ function MessagesContent() {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [searchText, setSearchText] = useState("");
+
+  const [attachment, setAttachment] = useState(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [isDark, setIsDark] = useState(false);
 
   const [groupedStories, setGroupedStories] = useState([]);
   const [uploadingStory, setUploadingStory] = useState(false);
@@ -106,10 +263,28 @@ function MessagesContent() {
   const [showViewersList, setShowViewersList] = useState(false);
 
   useEffect(() => {
-    if (initialPeerId) {
-      setActivePeerId(initialPeerId);
-    }
+    if (initialPeerId) setActivePeerId(initialPeerId);
   }, [initialPeerId]);
+
+  useEffect(() => {
+    setShowEmojiPicker(false);
+    setAttachment(null);
+  }, [activePeerId]);
+
+  // Close emoji picker when clicking outside (ignores the toggle button)
+  useEffect(() => {
+    if (!showEmojiPicker) return;
+
+    function handleOutside(e) {
+      const insidePicker = emojiBoxRef.current?.contains(e.target);
+      const onButton = emojiButtonRef.current?.contains(e.target);
+
+      if (!insidePicker && !onButton) setShowEmojiPicker(false);
+    }
+
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [showEmojiPicker]);
 
   // AUTHENTICATION
   useEffect(() => {
@@ -118,9 +293,7 @@ function MessagesContent() {
       setAuthReady(true);
       setAuthLoading(false);
 
-      if (!user) {
-        router.push("/auth/signin");
-      }
+      if (!user) router.push("/auth/signin");
     });
 
     return () => unsub();
@@ -261,13 +434,11 @@ function MessagesContent() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+  }, [messages.length, activePeerId]);
 
   const activeGroup =
     activeGroupIndex !== null ? groupedStories[activeGroupIndex] : null;
-
   const activeStory = activeGroup?.items?.[activeItemIndex] || null;
-
   const isMyStory =
     Boolean(currentUser?.uid) && activeStory?.userId === currentUser?.uid;
 
@@ -303,7 +474,6 @@ function MessagesContent() {
       setActiveItemIndex((prev) => prev - 1);
     } else if (activeGroupIndex > 0) {
       const prevGroup = groupedStories[activeGroupIndex - 1];
-
       setActiveGroupIndex((prev) => prev - 1);
       setActiveItemIndex(Math.max(0, prevGroup.items.length - 1));
     }
@@ -352,15 +522,14 @@ function MessagesContent() {
 
   // AUTOMATIC STORY PROGRESSION
   useEffect(() => {
-    if (!activeStory || showViewersList || storyReply.trim().length > 0) {
-      return;
-    }
+    if (!activeStory || showViewersList || storyReply.trim().length > 0) return;
 
     const timer = setTimeout(() => {
       handleNextStory();
     }, 5000);
 
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeStory?.id,
     activeItemIndex,
@@ -372,15 +541,9 @@ function MessagesContent() {
   // UPLOAD STORY
   async function handleStoryUpload(e) {
     const file = e.target.files?.[0];
-
     if (!file || !currentUser) return;
 
-    const allowedTypes = [
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "image/gif",
-    ];
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
     if (!allowedTypes.includes(file.type)) {
       alert("Please select a JPG, PNG, WEBP, or GIF image.");
@@ -399,14 +562,11 @@ function MessagesContent() {
 
       const idToken = await currentUser.getIdToken();
       const formData = new FormData();
-
       formData.append("image", file);
 
       const response = await fetch("/api/stories", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
+        headers: { Authorization: `Bearer ${idToken}` },
         body: formData,
       });
 
@@ -424,6 +584,76 @@ function MessagesContent() {
     }
   }
 
+  // TEXTAREA AUTO-GROW
+  useEffect(() => {
+    const el = messageInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [text]);
+
+  // EMOJI SELECTION (picker stays open, like Telegram)
+  function handleSelectEmoji(emoji) {
+    const input = messageInputRef.current;
+
+    if (!input) {
+      setText((prev) => prev + emoji);
+      return;
+    }
+
+    const start = input.selectionStart ?? text.length;
+    const end = input.selectionEnd ?? text.length;
+    const nextText = text.slice(0, start) + emoji + text.slice(end);
+
+    setText(nextText);
+
+    requestAnimationFrame(() => {
+      const cursorPos = start + emoji.length;
+      input.setSelectionRange(cursorPos, cursorPos);
+    });
+  }
+
+  function toggleEmojiPicker() {
+    setIsDark(document.documentElement.classList.contains("dark"));
+    setShowEmojiPicker((prev) => !prev);
+  }
+
+  // ATTACHMENT SELECTION
+  function handleFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 700 * 1024) {
+      alert("Please select a file smaller than 700 KB.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.type.startsWith("image/")) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setAttachment({
+          name: file.name,
+          size: file.size,
+          type: file.type || "image/*",
+          isImage: true,
+          dataUrl: reader.result,
+        });
+      };
+      reader.readAsDataURL(file);
+    } else {
+      setAttachment({
+        name: file.name,
+        size: file.size,
+        type: file.type || "application/octet-stream",
+        isImage: false,
+        dataUrl: null,
+      });
+    }
+
+    e.target.value = "";
+  }
+
   // SEND DIRECT MESSAGE
   async function sendDirectMessage({
     recipientId,
@@ -431,9 +661,13 @@ function MessagesContent() {
     recipientAvatar,
     messageText,
     storyContext = null,
+    attachmentData = null,
   }) {
+    const trimmed = messageText?.trim() || "";
+    const hasContent = Boolean(trimmed) || Boolean(attachmentData);
+
     if (
-      !messageText ||
+      !hasContent ||
       !currentUser?.uid ||
       !recipientId ||
       recipientId === currentUser.uid
@@ -445,30 +679,27 @@ function MessagesContent() {
     const convRef = doc(db, "conversations", convId);
 
     const myName =
-      currentUser.displayName ||
-      currentUser.email?.split("@")[0] ||
-      "User";
-
+      currentUser.displayName || currentUser.email?.split("@")[0] || "User";
     const myAvatar = currentUser.photoURL || "/image/logo.png";
+
+    const previewText =
+      trimmed ||
+      (attachmentData?.isImage
+        ? "Sent an image"
+        : `Sent a file: ${attachmentData?.name || "File"}`);
 
     await setDoc(
       convRef,
       {
         participants: [currentUser.uid, recipientId],
-
         participantMeta: {
-          [currentUser.uid]: {
-            username: myName,
-            profileImg: myAvatar,
-          },
-
+          [currentUser.uid]: { username: myName, profileImg: myAvatar },
           [recipientId]: {
             username: recipientName || "User",
             profileImg: recipientAvatar || "/image/logo.png",
           },
         },
-
-        lastMessage: messageText,
+        lastMessage: previewText,
         lastSenderId: currentUser.uid,
         unreadBy: [recipientId],
         updatedAt: serverTimestamp(),
@@ -476,36 +707,41 @@ function MessagesContent() {
       { merge: true }
     );
 
-    await addDoc(
-      collection(db, "conversations", convId, "messages"),
-      {
-        senderId: currentUser.uid,
-        text: messageText,
-        ...(storyContext ? { storyContext } : {}),
-        timestamp: serverTimestamp(),
-      }
-    );
+    await addDoc(collection(db, "conversations", convId, "messages"), {
+      senderId: currentUser.uid,
+      text: trimmed,
+      ...(storyContext ? { storyContext } : {}),
+      ...(attachmentData ? { attachment: attachmentData } : {}),
+      timestamp: serverTimestamp(),
+    });
   }
 
   async function handleSendMessage(e) {
-    e.preventDefault();
+    e?.preventDefault();
 
     const trimmed = text.trim();
 
-    if (!trimmed || !currentUser?.uid || !activePeerId || sending) {
+    if (
+      (!trimmed && !attachment) ||
+      !currentUser?.uid ||
+      !activePeerId ||
+      sending
+    ) {
       return;
     }
 
+    const pendingAttachment = attachment;
     setText("");
+    setAttachment(null);
     setSending(true);
 
-    const peerName =
+    const name =
       peerProfile?.username ||
       peerProfile?.name ||
       peerProfile?.email?.split("@")[0] ||
       "User";
 
-    const peerAvatar =
+    const avatar =
       peerProfile?.profileImage ||
       peerProfile?.photoURL ||
       peerProfile?.image ||
@@ -514,16 +750,26 @@ function MessagesContent() {
     try {
       await sendDirectMessage({
         recipientId: activePeerId,
-        recipientName: peerName,
-        recipientAvatar: peerAvatar,
+        recipientName: name,
+        recipientAvatar: avatar,
         messageText: trimmed,
+        attachmentData: pendingAttachment,
       });
     } catch (err) {
       console.error("Send message error:", err);
       setText(trimmed);
+      setAttachment(pendingAttachment);
     } finally {
       setSending(false);
       messageInputRef.current?.focus();
+    }
+  }
+
+  // Enter = send, Shift+Enter = new line
+  function handleKeyDown(e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
     }
   }
 
@@ -553,7 +799,6 @@ function MessagesContent() {
         recipientName: activeGroup.username,
         recipientAvatar: activeGroup.profileImg,
         messageText: trimmed,
-
         storyContext: {
           storyId: activeStory.id,
           image: activeStory.image || "",
@@ -585,69 +830,41 @@ function MessagesContent() {
     "/image/logo.png";
 
   const filteredConversations = conversations.filter((conv) => {
-    const otherId = conv.participants?.find(
-      (id) => id !== currentUser?.uid
-    );
-
+    const otherId = conv.participants?.find((id) => id !== currentUser?.uid);
     const meta = conv.participantMeta?.[otherId] || {};
     const name = meta.username || "User";
-
     return name.toLowerCase().includes(searchText.toLowerCase());
   });
 
   if (authLoading || !currentUser) {
     return (
-      <div className="min-h-screen bg-[#F6F7FB]">
+      <div className="min-h-screen bg-[#F6F7FB] dark:bg-slate-950">
         <Header />
-        <div className="mx-auto max-w-5xl p-10 text-center text-sm text-slate-400">
+        <div className="mx-auto max-w-5xl p-10 text-center text-sm text-slate-400 dark:text-slate-500">
           Loading your messages...
         </div>
       </div>
     );
   }
 
+  const canSend = !sending && (text.trim() || attachment);
+
   return (
-    <div className="min-h-screen bg-[#F6F7FB] pb-10">
+    <div className="min-h-screen bg-[#F6F7FB] pb-6 dark:bg-slate-950">
       <Header />
 
-      <main className="mx-auto max-w-7xl px-3 pb-8 pt-5 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-6 lg:px-8">
+        {/* STORIES */}
+        <section
+          className={`mb-4 rounded-3xl border border-slate-100 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 ${
+            activePeerId ? "hidden md:block" : ""
+          }`}
+        >
+          <h2 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">
+            Stories
+          </h2>
 
-        {/* PAGE INTRO */}
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
-              Messages
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Stay connected and share your moments with others.
-            </p>
-          </div>
-
-          <div className="flex h-10 items-center gap-2 rounded-full bg-white px-4 text-xs font-medium text-slate-500 shadow-sm ring-1 ring-slate-200/70">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            Your conversations
-          </div>
-        </div>
-
-        {/* STORIES SECTION */}
-        <section className="mb-5 overflow-hidden rounded-3xl border border-slate-100 bg-white p-4 shadow-sm sm:p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Stories
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-400">
-                See what people are sharing today
-              </p>
-            </div>
-
-            <span className="rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-600">
-              Moments
-            </span>
-          </div>
-
-          <div className="flex snap-x items-start gap-4 overflow-x-auto pb-2 scrollbar-none">
-
+          <div className="flex snap-x items-start gap-4 overflow-x-auto pb-1 scrollbar-none">
             <input
               ref={fileInputRef}
               type="file"
@@ -656,32 +873,28 @@ function MessagesContent() {
               className="hidden"
             />
 
-            {/* ADD STORY */}
             <button
               type="button"
               disabled={uploadingStory}
               onClick={() => fileInputRef.current?.click()}
               className="group flex w-[68px] shrink-0 flex-col items-center gap-2 disabled:opacity-60"
             >
-              <div className="relative rounded-full border-2 border-dashed border-indigo-300 p-1 transition group-hover:border-indigo-600 group-hover:scale-105">
+              <div className="relative rounded-full border-2 border-dashed border-indigo-300 p-1 transition group-hover:scale-105 group-hover:border-indigo-600 dark:border-indigo-500/60">
                 <img
                   src={currentUser.photoURL || "/image/logo.png"}
                   alt="Your profile"
                   referrerPolicy="no-referrer"
                   className="h-14 w-14 rounded-full object-cover"
                 />
-
-                <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white">
+                <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white dark:border-slate-900">
                   <PlusIcon className="h-3.5 w-3.5" />
                 </span>
               </div>
-
-              <span className="w-full truncate text-center text-[11px] font-semibold text-slate-600">
+              <span className="w-full truncate text-center text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                 {uploadingStory ? "Posting..." : "Your story"}
               </span>
             </button>
 
-            {/* OTHER STORIES */}
             {groupedStories.map((group, idx) => (
               <button
                 key={group.userId}
@@ -694,7 +907,7 @@ function MessagesContent() {
                 className="group flex w-[68px] shrink-0 flex-col items-center gap-2"
               >
                 <div className="rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-indigo-600 p-[2.5px] transition group-hover:scale-105">
-                  <div className="rounded-full bg-white p-[2px]">
+                  <div className="rounded-full bg-white p-[2px] dark:bg-slate-900">
                     <img
                       src={group.profileImg || "/image/logo.png"}
                       alt={group.username}
@@ -703,8 +916,7 @@ function MessagesContent() {
                     />
                   </div>
                 </div>
-
-                <span className="w-full truncate text-center text-[11px] font-medium text-slate-600">
+                <span className="w-full truncate text-center text-[11px] font-medium text-slate-600 dark:text-slate-300">
                   {group.userId === currentUser.uid
                     ? "Your story"
                     : group.username}
@@ -714,61 +926,48 @@ function MessagesContent() {
           </div>
         </section>
 
-        {/* MAIN MESSAGING LAYOUT */}
-        <div className="grid min-h-[650px] grid-cols-1 overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm md:h-[75vh] md:grid-cols-[320px_minmax(0,1fr)]">
-
-          {/* CONVERSATION SIDEBAR */}
+        {/* MESSAGING LAYOUT */}
+        <div className="grid h-[calc(100dvh-150px)] min-h-[520px] grid-cols-1 overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 md:h-[76vh] md:grid-cols-[340px_minmax(0,1fr)]">
+          {/* SIDEBAR */}
           <aside
-            className={`flex min-h-0 flex-col border-r border-slate-100 bg-white ${
+            className={`min-h-0 flex-col border-r border-slate-100 bg-white dark:border-slate-800 dark:bg-slate-900 ${
               activePeerId ? "hidden md:flex" : "flex"
             }`}
           >
-            {/* SIDEBAR HEADER */}
-            <div className="border-b border-slate-100 p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Inbox
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    Your private conversations
-                  </p>
-                </div>
-
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+            <div className="p-4 pb-3">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  Messages
+                </h2>
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400">
                   <ChatBubbleLeftRightIcon className="h-5 w-5" />
                 </div>
               </div>
 
-              {/* SEARCH */}
-              <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2.5 ring-1 ring-slate-100 transition focus-within:ring-2 focus-within:ring-indigo-200">
+              <div className="flex items-center gap-2 rounded-full bg-slate-100 px-4 py-2.5 transition focus-within:ring-2 focus-within:ring-indigo-300 dark:bg-slate-800 dark:focus-within:ring-indigo-500/40">
                 <MagnifyingGlassIcon className="h-4 w-4 shrink-0 text-slate-400" />
-
                 <input
                   type="text"
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
-                  placeholder="Search conversations..."
-                  className="w-full bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
+                  placeholder="Search"
+                  className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 dark:text-slate-100"
                 />
               </div>
             </div>
 
-            {/* CONVERSATION LIST */}
-            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
               {filteredConversations.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center px-5 py-12 text-center">
-                  <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-500">
+                  <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-500 dark:bg-indigo-950/70 dark:text-indigo-400">
                     <ChatBubbleLeftRightIcon className="h-7 w-7" />
                   </div>
-
-                  <h3 className="text-sm font-bold text-slate-800">
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
                     {searchText
                       ? "No conversations found"
                       : "Your inbox is waiting"}
                   </h3>
-
-                  <p className="mt-1 max-w-[220px] text-xs leading-5 text-slate-400">
+                  <p className="mt-1 max-w-[220px] text-xs leading-5 text-slate-400 dark:text-slate-500">
                     {searchText
                       ? "Try searching with another username."
                       : "Start a conversation by visiting someone's profile or replying to their story."}
@@ -779,72 +978,75 @@ function MessagesContent() {
                   const otherId = conv.participants?.find(
                     (id) => id !== currentUser.uid
                   );
-
                   const meta = conv.participantMeta?.[otherId] || {};
                   const isSelected = otherId === activePeerId;
-
                   const hasUnread =
                     Array.isArray(conv.unreadBy) &&
                     conv.unreadBy.includes(currentUser.uid);
-
-                  const convTime = formatMessageTime(conv.updatedAt);
+                  const sentByMe = conv.lastSenderId === currentUser.uid;
 
                   return (
                     <button
                       key={conv.id}
                       type="button"
                       onClick={() => setActivePeerId(otherId)}
-                      className={`mb-1 flex w-full items-center gap-3 rounded-2xl p-3 text-left transition ${
+                      className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition ${
                         isSelected
-                          ? "bg-indigo-50 ring-1 ring-indigo-100"
-                          : "hover:bg-slate-50"
+                          ? "bg-indigo-600 text-white"
+                          : "hover:bg-slate-50 dark:hover:bg-slate-800/70"
                       }`}
                     >
-                      <div className="relative shrink-0">
-                        <img
-                          src={meta.profileImg || "/image/logo.png"}
-                          alt={meta.username || "User"}
-                          referrerPolicy="no-referrer"
-                          className="h-12 w-12 rounded-full border border-slate-100 object-cover"
-                        />
-
-                        {hasUnread && (
-                          <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-white bg-indigo-600" />
-                        )}
-                      </div>
+                      <img
+                        src={meta.profileImg || "/image/logo.png"}
+                        alt={meta.username || "User"}
+                        referrerPolicy="no-referrer"
+                        className="h-12 w-12 shrink-0 rounded-full object-cover"
+                      />
 
                       <div className="min-w-0 flex-1">
-                        <div className="mb-1 flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2">
                           <p
                             className={`truncate text-sm ${
-                              hasUnread
-                                ? "font-bold text-slate-900"
-                                : "font-semibold text-slate-700"
+                              isSelected
+                                ? "font-bold text-white"
+                                : hasUnread
+                                ? "font-bold text-slate-900 dark:text-white"
+                                : "font-semibold text-slate-800 dark:text-slate-100"
                             }`}
                           >
                             {meta.username || "User"}
                           </p>
-
-                          <span className="shrink-0 text-[10px] text-slate-400">
-                            {convTime}
+                          <span
+                            className={`shrink-0 text-[11px] ${
+                              isSelected
+                                ? "text-white/80"
+                                : hasUnread
+                                ? "font-semibold text-indigo-600 dark:text-indigo-400"
+                                : "text-slate-400 dark:text-slate-500"
+                            }`}
+                          >
+                            {formatListTime(conv.updatedAt)}
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
                           <p
-                            className={`truncate text-xs ${
-                              hasUnread
-                                ? "font-semibold text-slate-700"
-                                : "text-slate-400"
+                            className={`truncate text-[13px] ${
+                              isSelected
+                                ? "text-white/85"
+                                : hasUnread
+                                ? "font-medium text-slate-700 dark:text-slate-200"
+                                : "text-slate-500 dark:text-slate-400"
                             }`}
                           >
-                            {conv.lastMessage || "Start a conversation"}
+                            {sentByMe && <span>You: </span>}
+                            <EmojiText
+                              text={conv.lastMessage || "Start a conversation"}
+                            />
                           </p>
 
-                          {hasUnread && (
-                            <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-[9px] font-bold text-white">
-                              New
-                            </span>
+                          {hasUnread && !isSelected && (
+                            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-indigo-600" />
                           )}
                         </div>
                       </div>
@@ -853,67 +1055,37 @@ function MessagesContent() {
                 })
               )}
             </div>
-
-            {/* CURRENT USER FOOTER */}
-            <div className="border-t border-slate-100 p-3">
-              <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3">
-                <img
-                  src={currentUser.photoURL || "/image/logo.png"}
-                  alt="Your profile"
-                  className="h-9 w-9 rounded-full object-cover"
-                />
-
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-bold text-slate-800">
-                    {currentUser.displayName ||
-                      currentUser.email?.split("@")[0] ||
-                      "You"}
-                  </p>
-                  <p className="text-[10px] text-slate-400">
-                    Your Senako account
-                  </p>
-                </div>
-
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              </div>
-            </div>
           </aside>
 
-          {/* ACTIVE CHAT */}
+          {/* CHAT */}
           <section
-            className={`min-h-0 flex-col bg-[#FAFBFE] ${
+            className={`min-h-0 flex-col bg-[#EEF1F8] dark:bg-slate-950 ${
               activePeerId ? "flex" : "hidden md:flex"
             }`}
           >
             {!activePeerId ? (
               <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-                <div className="mb-5 flex h-24 w-24 items-center justify-center rounded-[28px] bg-indigo-50 text-indigo-500">
+                <div className="mb-5 flex h-24 w-24 items-center justify-center rounded-[28px] bg-white text-indigo-500 shadow-sm dark:bg-slate-900 dark:text-indigo-400">
                   <ChatBubbleLeftRightIcon className="h-11 w-11" />
                 </div>
-
-                <h2 className="text-xl font-bold text-slate-900">
-                  Your messages
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                  Select a chat to start messaging
                 </h2>
-
-                <p className="mt-2 max-w-sm text-sm leading-6 text-slate-400">
-                  Every great connection starts with a conversation. Select
-                  someone from your inbox and start sharing your thoughts.
+                <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500 dark:text-slate-400">
+                  Pick someone from your inbox, or reply to a story to start a
+                  new conversation.
                 </p>
-
-                <div className="mt-5 rounded-full bg-white px-4 py-2 text-xs font-medium text-indigo-600 shadow-sm ring-1 ring-slate-100">
-                  Welcome to Senako Messages
-                </div>
               </div>
             ) : (
               <>
                 {/* CHAT HEADER */}
-                <div className="flex items-center justify-between border-b border-slate-100 bg-white px-4 py-3.5 sm:px-5">
-                  <div className="flex min-w-0 items-center gap-3">
+                <div className="flex items-center justify-between border-b border-slate-100 bg-white/90 px-3 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90 sm:px-5">
+                  <div className="flex min-w-0 items-center gap-2">
                     <button
                       type="button"
                       aria-label="Back to conversations"
                       onClick={() => setActivePeerId(null)}
-                      className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 md:hidden"
+                      className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 md:hidden"
                     >
                       <ArrowLeftIcon className="h-5 w-5" />
                     </button>
@@ -927,15 +1099,14 @@ function MessagesContent() {
                         src={peerAvatar}
                         alt={peerName}
                         referrerPolicy="no-referrer"
-                        className="h-11 w-11 shrink-0 rounded-full border border-slate-100 object-cover"
+                        className="h-10 w-10 shrink-0 rounded-full object-cover"
                       />
-
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900 hover:text-indigo-600">
+                        <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
                           {peerName}
                         </p>
-                        <p className="mt-0.5 text-[11px] text-slate-400">
-                          View profile
+                        <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                          Tap to view profile
                         </p>
                       </div>
                     </button>
@@ -945,366 +1116,462 @@ function MessagesContent() {
                     type="button"
                     onClick={() => router.push(`/profile/${activePeerId}`)}
                     aria-label="View profile"
-                    className="rounded-full p-2.5 text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600"
+                    className="rounded-full p-2 text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
                   >
                     <EllipsisHorizontalIcon className="h-6 w-6" />
                   </button>
                 </div>
 
-                {/* CHAT BODY */}
-                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-5 sm:px-6">
-                  <div className="mb-6 text-center">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-300">
-                      Conversation
-                    </p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      This is the beginning of your conversation.
-                    </p>
-                  </div>
-
+                {/* MESSAGES */}
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-4 sm:px-6">
                   {messages.length === 0 ? (
-                    <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+                    <div className="flex flex-1 flex-col items-center justify-center text-center">
                       <img
                         src={peerAvatar}
                         alt={peerName}
-                        className="mb-4 h-16 w-16 rounded-full border-4 border-white object-cover shadow-sm"
+                        className="mb-3 h-16 w-16 rounded-full border-4 border-white object-cover shadow-sm dark:border-slate-800"
                       />
-
-                      <h3 className="text-base font-bold text-slate-800">
+                      <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
                         Say hello to {peerName}
                       </h3>
-
-                      <p className="mt-1 text-xs text-slate-400">
-                        Start a friendly conversation.
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        Send the first message to start the conversation.
                       </p>
                     </div>
                   ) : (
-                    <div className="mt-auto space-y-4">
-                      {messages.map((msg) => {
+                    <div className="mt-auto">
+                      {messages.map((msg, index) => {
+                        const prev = messages[index - 1];
+                        const next = messages[index + 1];
+
                         const isMine = msg.senderId === currentUser.uid;
-                        const msgTime = formatMessageTime(msg.timestamp);
+
+                        const msgDate = toDate(msg.timestamp);
+                        const prevDate = toDate(prev?.timestamp);
+                        const nextDate = toDate(next?.timestamp);
+
+                        const showDay =
+                          !prev ||
+                          (msgDate &&
+                            prevDate &&
+                            !isSameDay(msgDate, prevDate));
+
+                        const sameAsPrev =
+                          prev &&
+                          prev.senderId === msg.senderId &&
+                          !showDay &&
+                          msgDate &&
+                          prevDate &&
+                          msgDate - prevDate < 5 * 60 * 1000;
+
+                        const sameAsNext =
+                          next &&
+                          next.senderId === msg.senderId &&
+                          msgDate &&
+                          nextDate &&
+                          isSameDay(msgDate, nextDate) &&
+                          nextDate - msgDate < 5 * 60 * 1000;
+
+                        const isLastInGroup = !sameAsNext;
+
+                        const emojiOnly =
+                          !msg.attachment && !msg.storyContext
+                            ? getEmojiOnlyCount(msg.text)
+                            : 0;
 
                         return (
-                          <div
-                            key={msg.id}
-                            className={`flex items-end gap-2 ${
-                              isMine ? "justify-end" : "justify-start"
-                            }`}
-                          >
-                            {!isMine && (
-                              <img
-                                src={peerAvatar}
-                                alt={peerName}
-                                className="mb-5 h-7 w-7 shrink-0 rounded-full object-cover"
-                              />
+                          <React.Fragment key={msg.id}>
+                            {showDay && (
+                              <div className="my-4 flex justify-center">
+                                <span className="rounded-full bg-black/10 px-3 py-1 text-[11px] font-semibold text-slate-600 backdrop-blur dark:bg-white/10 dark:text-slate-300">
+                                  {formatDayLabel(msg.timestamp)}
+                                </span>
+                              </div>
                             )}
 
-                            <div className="max-w-[82%] sm:max-w-[70%]">
+                            <div
+                              className={`flex items-end gap-2 ${
+                                sameAsPrev ? "mt-0.5" : "mt-3"
+                              } ${isMine ? "justify-end" : "justify-start"}`}
+                            >
+                              {!isMine && (
+                                <div className="h-7 w-7 shrink-0">
+                                  {isLastInGroup && (
+                                    <img
+                                      src={peerAvatar}
+                                      alt={peerName}
+                                      className="h-7 w-7 rounded-full object-cover"
+                                    />
+                                  )}
+                                </div>
+                              )}
+
                               <div
-                                className={`rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm ${
-                                  isMine
-                                    ? "rounded-br-md bg-indigo-600 text-white"
-                                    : "rounded-bl-md border border-slate-100 bg-white text-slate-700"
+                                className={`flex max-w-[82%] flex-col sm:max-w-[68%] ${
+                                  isMine ? "items-end" : "items-start"
                                 }`}
                               >
-                                {msg.storyContext && (
+                                {emojiOnly ? (
+                                  <div className="flex flex-col items-end">
+                                    <p
+                                      className={`leading-none ${
+                                        emojiOnly === 1
+                                          ? "text-[64px]"
+                                          : emojiOnly === 2
+                                          ? "text-[52px]"
+                                          : "text-[42px]"
+                                      }`}
+                                    >
+                                      <EmojiText text={msg.text} />
+                                    </p>
+                                    <span className="mt-1 text-[10px] text-slate-400">
+                                      {formatClock(msg.timestamp) ||
+                                        "Sending..."}
+                                    </span>
+                                  </div>
+                                ) : (
                                   <div
-                                    className={`mb-3 flex items-center gap-2 rounded-xl p-2 ${
+                                    className={`px-3.5 py-2 text-[15px] leading-snug shadow-sm ${
                                       isMine
-                                        ? "bg-white/15"
-                                        : "bg-indigo-50"
+                                        ? "rounded-2xl rounded-br-md bg-indigo-600 text-white"
+                                        : "rounded-2xl rounded-bl-md bg-white text-slate-800 dark:bg-slate-800 dark:text-slate-100"
                                     }`}
                                   >
-                                    {msg.storyContext.image && (
-                                      <img
-                                        src={msg.storyContext.image}
-                                        alt="Replied story"
-                                        className="h-12 w-10 shrink-0 rounded-lg object-cover"
-                                      />
+                                    {msg.storyContext && (
+                                      <div
+                                        className={`mb-2 flex items-center gap-2 rounded-xl border-l-4 p-2 ${
+                                          isMine
+                                            ? "border-white/70 bg-white/15"
+                                            : "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/70"
+                                        }`}
+                                      >
+                                        {msg.storyContext.image && (
+                                          <img
+                                            src={msg.storyContext.image}
+                                            alt="Story reply"
+                                            className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                                          />
+                                        )}
+                                        <p
+                                          className={`line-clamp-2 text-xs ${
+                                            isMine
+                                              ? "text-white/90"
+                                              : "text-slate-600 dark:text-slate-300"
+                                          }`}
+                                        >
+                                          <EmojiText
+                                            text={
+                                              msg.storyContext.caption ||
+                                              "Replied to story"
+                                            }
+                                          />
+                                        </p>
+                                      </div>
                                     )}
 
-                                    <div className="min-w-0">
-                                      <p
-                                        className={`text-[10px] font-bold ${
-                                          isMine
-                                            ? "text-indigo-100"
-                                            : "text-indigo-600"
-                                        }`}
-                                      >
-                                        Replied to story
-                                      </p>
+                                    {msg.attachment &&
+                                      (msg.attachment.isImage &&
+                                      msg.attachment.dataUrl ? (
+                                        <img
+                                          src={msg.attachment.dataUrl}
+                                          alt={
+                                            msg.attachment.name || "Attachment"
+                                          }
+                                          className="mb-1.5 max-h-64 rounded-xl object-cover"
+                                        />
+                                      ) : (
+                                        <div
+                                          className={`mb-1.5 flex items-center gap-2 rounded-xl px-3 py-2 text-xs ${
+                                            isMine
+                                              ? "bg-white/15 text-white"
+                                              : "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                                          }`}
+                                        >
+                                          <DocumentIcon className="h-4 w-4 shrink-0" />
+                                          <span className="truncate font-medium">
+                                            {msg.attachment.name ||
+                                              "Attached file"}
+                                          </span>
+                                        </div>
+                                      ))}
 
-                                      <p
-                                        className={`line-clamp-2 text-xs ${
+                                    <div className="flex flex-wrap items-end justify-end gap-x-2">
+                                      {msg.text && (
+                                        <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                                          <EmojiText text={msg.text} />
+                                        </p>
+                                      )}
+                                      <span
+                                        className={`ml-auto translate-y-0.5 text-[10px] ${
                                           isMine
-                                            ? "text-white/80"
-                                            : "text-slate-500"
+                                            ? "text-white/70"
+                                            : "text-slate-400 dark:text-slate-500"
                                         }`}
                                       >
-                                        {msg.storyContext.caption ||
-                                          "Shared a story"}
-                                      </p>
+                                        {formatClock(msg.timestamp) ||
+                                          "Sending..."}
+                                      </span>
                                     </div>
                                   </div>
                                 )}
-
-                                <p className="whitespace-pre-wrap break-words">
-                                  {msg.text}
-                                </p>
-                              </div>
-
-                              <div
-                                className={`mt-1 flex items-center gap-1 px-1 text-[10px] text-slate-400 ${
-                                  isMine
-                                    ? "justify-end"
-                                    : "justify-start"
-                                }`}
-                              >
-                                <span>{msgTime}</span>
-
-                                {isMine && (
-                                  <CheckIcon className="h-3 w-3 text-indigo-400" />
-                                )}
                               </div>
                             </div>
-                          </div>
+                          </React.Fragment>
                         );
                       })}
+                      <div ref={bottomRef} />
+                    </div>
+                  )}
+                </div>
+
+                {/* COMPOSER */}
+                <div className="relative border-t border-slate-100 bg-white px-3 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-4">
+                  {showEmojiPicker && (
+                    <div
+                      ref={emojiBoxRef}
+                      className="absolute bottom-full left-3 z-30 mb-2 overflow-hidden rounded-2xl shadow-2xl ring-1 ring-black/5 sm:left-4"
+                    >
+                      <EmojiPicker
+                        theme={isDark ? "dark" : "light"}
+                        onEmojiSelect={(e) => handleSelectEmoji(e.native)}
+                      />
                     </div>
                   )}
 
-                  <div ref={bottomRef} />
-                </div>
+                  {attachment && (
+                    <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {attachment.isImage && attachment.dataUrl ? (
+                          <img
+                            src={attachment.dataUrl}
+                            alt={attachment.name}
+                            className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                          />
+                        ) : (
+                          <DocumentIcon className="h-5 w-5 shrink-0 text-indigo-500" />
+                        )}
+                        <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                          {attachment.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Remove attachment"
+                        onClick={() => setAttachment(null)}
+                        className="rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                      >
+                        <XMarkIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
 
-                {/* MESSAGE COMPOSER */}
-                <form
-                  onSubmit={handleSendMessage}
-                  className="border-t border-slate-100 bg-white p-3 sm:px-5 sm:py-4"
-                >
-                  <div className="flex items-center gap-2 rounded-2xl bg-slate-50 p-2 ring-1 ring-slate-100 transition focus-within:ring-2 focus-within:ring-indigo-200">
-                    <button
-                      type="button"
-                      disabled
-                      title="Image sharing is not available yet"
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-300"
-                    >
-                      <PhotoIcon className="h-5 w-5" />
-                    </button>
-
+                  <form
+                    onSubmit={handleSendMessage}
+                    className="flex items-end gap-1.5"
+                  >
                     <input
-                      ref={messageInputRef}
-                      type="text"
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      placeholder={`Write a message to ${peerName}...`}
-                      className="min-h-[42px] min-w-0 flex-1 bg-transparent px-1 text-sm text-slate-700 outline-none placeholder:text-slate-400"
+                      ref={attachmentInputRef}
+                      type="file"
+                      accept="image/*,.pdf,.doc,.docx,.txt,.zip"
+                      onChange={handleFileChange}
+                      className="hidden"
                     />
 
-                    <button
-                      type="button"
-                      disabled
-                      title="Emoji support coming soon"
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-300"
-                    >
-                      <FaceSmileIcon className="h-5 w-5" />
-                    </button>
+                    <div className="flex min-w-0 flex-1 items-end gap-1 rounded-3xl bg-slate-100 px-2 py-1 dark:bg-slate-800">
+                      <button
+                        ref={emojiButtonRef}
+                        type="button"
+                        aria-label="Insert emoji"
+                        onClick={toggleEmojiPicker}
+                        className={`mb-0.5 rounded-full p-2 transition hover:text-indigo-600 dark:hover:text-indigo-400 ${
+                          showEmojiPicker
+                            ? "text-indigo-600 dark:text-indigo-400"
+                            : "text-slate-500 dark:text-slate-400"
+                        }`}
+                      >
+                        <FaceSmileIcon className="h-6 w-6" />
+                      </button>
+
+                      <textarea
+                        ref={messageInputRef}
+                        rows={1}
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                        onKeyDown={handleKeyDown}
+                        placeholder="Message"
+                        className="max-h-[140px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[15px] text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
+                      />
+
+                      <button
+                        type="button"
+                        aria-label="Attach file"
+                        onClick={() => attachmentInputRef.current?.click()}
+                        className="mb-0.5 rounded-full p-2 text-slate-500 transition hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400"
+                      >
+                        <PaperClipIcon className="h-6 w-6" />
+                      </button>
+                    </div>
 
                     <button
                       type="submit"
-                      disabled={!text.trim() || sending}
+                      disabled={!canSend}
                       aria-label="Send message"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm transition hover:bg-indigo-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="mb-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white shadow-md transition hover:bg-indigo-500 active:scale-95 disabled:opacity-40"
                     >
                       <PaperAirplaneIcon className="h-5 w-5" />
                     </button>
-                  </div>
-
-                  <p className="mt-2 text-center text-[10px] text-slate-300">
-                    Share your thoughts, moments, and experiences.
-                  </p>
-                </form>
+                  </form>
+                </div>
               </>
             )}
           </section>
         </div>
-      </main>
 
-      {/* FULL SCREEN STORY VIEWER */}
-      {activeStory && activeGroup && (
-        <div
-          onClick={closeViewer}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-3 backdrop-blur-sm sm:p-5"
-        >
+        {/* STORY VIEWER */}
+        {activeStory && activeGroup && (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative flex h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-neutral-950 shadow-2xl"
+            onClick={closeViewer}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
           >
-            {/* STORY PROGRESS */}
-            <div className="absolute left-3 right-3 top-3 z-20 flex gap-1.5">
-              {activeGroup.items.map((item, index) => (
-                <div
-                  key={item.id}
-                  className="h-1 flex-1 overflow-hidden rounded-full bg-white/30"
-                >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative flex h-[82vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-slate-900 text-white shadow-2xl"
+            >
+              <div className="flex gap-1.5 p-3">
+                {activeGroup.items.map((item, idx) => (
                   <div
-                    className={`h-full bg-white transition-all duration-300 ${
-                      index <= activeItemIndex ? "w-full" : "w-0"
-                    }`}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* STORY HEADER */}
-            <div className="absolute left-4 right-4 top-7 z-20 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  const targetId = activeGroup.userId;
-                  closeViewer();
-
-                  router.push(
-                    targetId === currentUser.uid
-                      ? "/profile"
-                      : `/profile/${targetId}`
-                  );
-                }}
-                className="flex items-center gap-2.5 text-left"
-              >
-                <img
-                  src={activeGroup.profileImg || "/image/logo.png"}
-                  alt={activeGroup.username}
-                  referrerPolicy="no-referrer"
-                  className="h-9 w-9 rounded-full border border-white/40 object-cover"
-                />
-
-                <span className="text-sm font-semibold text-white drop-shadow">
-                  {isMyStory ? "Your story" : activeGroup.username}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                aria-label="Close story"
-                onClick={closeViewer}
-                className="rounded-full bg-black/50 p-1.5 text-white transition hover:bg-black/75"
-              >
-                <XMarkIcon className="h-6 w-6" />
-              </button>
-            </div>
-
-            {/* STORY IMAGE */}
-            <div className="relative flex-1 overflow-hidden">
-              <img
-                src={activeStory.image}
-                alt={`Story by ${activeGroup.username}`}
-                className="h-full w-full object-contain"
-              />
-
-              <div className="absolute inset-0 z-10 flex">
-                <div
-                  onClick={handlePrevStory}
-                  className="h-full w-1/3 cursor-pointer"
-                />
-
-                <div
-                  onClick={handleNextStory}
-                  className="h-full w-2/3 cursor-pointer"
-                />
-              </div>
-            </div>
-
-            {/* STORY REPLY */}
-            {!isMyStory ? (
-              <form
-                onSubmit={handleSendStoryReply}
-                className="relative z-20 flex items-center gap-2 bg-black/80 px-3 py-3 backdrop-blur-md"
-              >
-                <input
-                  type="text"
-                  value={storyReply}
-                  onChange={(e) => setStoryReply(e.target.value)}
-                  placeholder={`Reply to ${activeGroup.username}...`}
-                  className="min-h-[44px] flex-1 rounded-full border border-white/20 bg-white/10 px-4 text-sm text-white outline-none placeholder:text-white/60 focus:border-white/50"
-                />
-
-                <button
-                  type="submit"
-                  disabled={!storyReply.trim() || sendingStoryReply}
-                  aria-label="Send story reply"
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-indigo-950 transition hover:bg-indigo-100 active:scale-95 disabled:opacity-40"
-                >
-                  <PaperAirplaneIcon className="h-5 w-5" />
-                </button>
-              </form>
-            ) : (
-              <div className="relative z-20 flex items-center justify-between bg-black/80 px-4 py-3 backdrop-blur-md">
-                <button
-                  type="button"
-                  onClick={() => setShowViewersList(true)}
-                  className="flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/25"
-                >
-                  <EyeIcon className="h-4 w-4 text-indigo-300" />
-                  <span>Seen by {viewers.length}</span>
-                </button>
-              </div>
-            )}
-
-            {/* STORY VIEWERS */}
-            {isMyStory && showViewersList && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="absolute inset-x-0 bottom-0 z-30 flex max-h-[60%] flex-col rounded-t-3xl bg-white p-5 shadow-2xl"
-              >
-                <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <EyeIcon className="h-5 w-5 text-indigo-600" />
-
-                    <h3 className="text-base font-bold text-slate-900">
-                      Story viewers ({viewers.length})
-                    </h3>
+                    key={item.id || idx}
+                    className="h-1 flex-1 overflow-hidden rounded-full bg-white/25"
+                  >
+                    <div
+                      className={`h-full bg-white transition-all ${
+                        idx <= activeItemIndex ? "w-full" : "w-0"
+                      }`}
+                    />
                   </div>
+                ))}
+              </div>
 
+              <div className="flex items-center justify-between px-4 py-2">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={activeGroup.profileImg || "/image/logo.png"}
+                    alt={activeGroup.username}
+                    className="h-9 w-9 rounded-full object-cover"
+                  />
+                  <span className="text-sm font-bold">
+                    {isMyStory ? "Your story" : activeGroup.username}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {isMyStory && (
+                    <button
+                      type="button"
+                      onClick={() => setShowViewersList((prev) => !prev)}
+                      className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-xs hover:bg-white/20"
+                    >
+                      <EyeIcon className="h-4 w-4" />
+                      <span>{viewers.length}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setShowViewersList(false)}
-                    className="rounded-full p-1 text-slate-500 hover:bg-slate-100"
+                    onClick={closeViewer}
+                    aria-label="Close story viewer"
+                    className="rounded-full p-1.5 text-white/80 hover:bg-white/10 hover:text-white"
                   >
                     <XMarkIcon className="h-5 w-5" />
                   </button>
                 </div>
+              </div>
 
-                {viewers.length === 0 ? (
-                  <p className="py-8 text-center text-sm text-slate-500">
-                    No one has viewed this story yet.
-                  </p>
+              <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black">
+                {showViewersList && isMyStory ? (
+                  <div className="h-full w-full overflow-y-auto bg-slate-900 p-4">
+                    <h3 className="mb-3 text-sm font-bold">
+                      Viewers ({viewers.length})
+                    </h3>
+                    {viewers.length === 0 ? (
+                      <p className="text-xs text-slate-400">No views yet.</p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {viewers.map((v) => (
+                          <div
+                            key={v.id}
+                            className="flex items-center gap-2.5 rounded-xl bg-slate-800 p-2.5"
+                          >
+                            <img
+                              src={v.profileImg || "/image/logo.png"}
+                              alt={v.username || "Viewer"}
+                              className="h-8 w-8 rounded-full object-cover"
+                            />
+                            <span className="text-xs font-medium">
+                              {v.username || "Viewer"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <ul className="space-y-3 overflow-y-auto pr-1">
-                    {viewers.map((viewer) => (
-                      <li
-                        key={viewer.id}
-                        className="flex items-center gap-3"
-                      >
-                        <img
-                          src={viewer.profileImg || "/image/logo.png"}
-                          alt={viewer.username}
-                          className="h-10 w-10 rounded-full border border-slate-200 object-cover"
-                        />
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous story"
+                      onClick={handlePrevStory}
+                      className="absolute inset-y-0 left-0 z-10 w-1/3"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Next story"
+                      onClick={handleNextStory}
+                      className="absolute inset-y-0 right-0 z-10 w-1/3"
+                    />
 
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-slate-900">
-                            {viewer.username}
-                          </p>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                    {activeStory.image && (
+                      <img
+                        src={activeStory.image}
+                        alt={activeStory.caption || "Story"}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    )}
+
+                    {activeStory.caption && (
+                      <div className="pointer-events-none absolute inset-x-4 bottom-4 rounded-2xl bg-black/60 px-3.5 py-2 text-center text-xs text-white backdrop-blur-xs">
+                        <EmojiText text={activeStory.caption} />
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
-            )}
+
+              {!isMyStory && (
+                <form
+                  onSubmit={handleSendStoryReply}
+                  className="flex items-center gap-2 border-t border-white/10 bg-slate-900 p-3"
+                >
+                  <input
+                    type="text"
+                    value={storyReply}
+                    onChange={(e) => setStoryReply(e.target.value)}
+                    placeholder={`Reply to ${activeGroup.username}...`}
+                    className="flex-1 rounded-full bg-white/10 px-4 py-2 text-xs text-white outline-none placeholder:text-white/50 focus:ring-2 focus:ring-indigo-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingStoryReply || !storyReply.trim()}
+                    aria-label="Send story reply"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-600 text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                  >
+                    <PaperAirplaneIcon className="h-4 w-4" />
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </main>
     </div>
   );
 }
@@ -1313,11 +1580,8 @@ export default function MessagesPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#F6F7FB]">
-          <Header />
-          <div className="mx-auto max-w-5xl p-6 text-center text-sm text-slate-400">
-            Loading messages...
-          </div>
+        <div className="min-h-screen bg-[#F6F7FB] p-10 text-center text-sm text-slate-400 dark:bg-slate-950 dark:text-slate-500">
+          Loading messages...
         </div>
       }
     >

@@ -115,24 +115,31 @@ function AppShellInner({ children }) {
     return <>{children}</>;
   }
 
-  function handleNavigate(item) {
+ function handleNavigate(item) {
     setMobileNavOpen(false);
     if (item.requiresAuth && !currentUser) {
       router.push("/auth/signin");
       return;
     }
+
+    if (item.key === "settings") {
+      const params = new URLSearchParams(searchParams?.toString() || "");
+      params.set("settings", "1");
+      const queryStr = params.toString();
+      const targetPath = pathname || "/";
+      router.push(queryStr ? `${targetPath}?${queryStr}` : `${targetPath}?settings=1`);
+      return;
+    }
+
     router.push(item.href);
   }
 
   function handleCloseSettings() {
-    if (pathname === "/profile") {
-      const params = new URLSearchParams(searchParams?.toString() || "");
-      params.delete("settings");
-      const queryStr = params.toString();
-      router.push(queryStr ? `/profile?${queryStr}` : "/profile");
-    } else {
-      router.push("/");
-    }
+    const params = new URLSearchParams(searchParams?.toString() || "");
+    params.delete("settings");
+    const queryStr = params.toString();
+    const targetPath = pathname || "/";
+    router.replace(queryStr ? `${targetPath}?${queryStr}` : targetPath);
   }
 
   function handleToggleQuickTheme() {

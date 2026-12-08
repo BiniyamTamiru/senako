@@ -9,7 +9,6 @@ export default function Home() {
     <div className="bg-gray-50 min-h-screen">
       <Header />
       <Feed />
-      <UploadModal />
     </div>
   );
 }

@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import AuthProvider from "./AuthProvider";
 import ThemeProvider from "@/components/ThemeProvider";
 import AppShell from "@/components/AppShell";
+import UploadModal from "@/components/UploadModal";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700", "800"],
-  variable: "--font-sans",
+  variable: "--font-jakarta",
   display: "swap",
 });
 
@@ -33,6 +35,9 @@ export default function RootLayout({
         <ThemeProvider>
           <AuthProvider>
             <AppShell>{children}</AppShell>
+            <Suspense fallback={null}>
+              <UploadModal />
+            </Suspense>
           </AuthProvider>
         </ThemeProvider>
       </body>
