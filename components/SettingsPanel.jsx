@@ -1,17 +1,32 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  EmailAuthProvider,
+  deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   sendPasswordResetEmail,
   signOut,
   updateProfile,
 } from "firebase/auth";
-import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from "firebase/firestore";
 import {
   ref as rtdbRef,
   set as rtdbSet,
+  remove as rtdbRemove,
   onDisconnect as rtdbOnDisconnect,
   serverTimestamp as rtdbServerTimestamp,
 } from "firebase/database";
@@ -26,20 +41,32 @@ import {
   InformationCircleIcon,
   ArrowRightOnRectangleIcon,
   CheckCircleIcon,
+  ExclamationCircleIcon,
   XMarkIcon,
-  SparklesIcon,
   CodeBracketIcon,
   ArrowUturnLeftIcon,
   LinkIcon,
   ArrowDownTrayIcon,
   ChatBubbleLeftRightIcon,
+  PaintBrushIcon,
+  NoSymbolIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  TrashIcon,
+  PlusIcon,
+  EyeSlashIcon,
 } from "@heroicons/react/24/outline";
 import { auth, db, rtdb } from "@/firebase";
 import { useTheme } from "./ThemeProvider";
 
+/* -------------------------------------------------------------------------- */
+/*  Defaults                                                                   */
+/* -------------------------------------------------------------------------- */
+
 const DEFAULT_SETTINGS = {
   privacy: {
     privateAccount: false,
+    showInSearch: true,
     allowMentions: true,
     allowDirectMessages: true,
     showActivityStatus: true,
@@ -49,6 +76,7 @@ const DEFAULT_SETTINGS = {
     allowStoryReplies: true,
     showRelateSupportBadges: true,
     compactFeedCards: false,
+    fontScale: "default", // "small" | "default" | "large"
   },
   notifications: {
     mutualPosts: true,
@@ -56,19 +84,98 @@ const DEFAULT_SETTINGS = {
     comments: true,
     reactions: true,
     newFollowers: true,
+    weeklyDigest: false,
+    quietHoursEnabled: false,
+    quietStart: "22:00",
+    quietEnd: "07:00",
+  },
+  safety: {
+    blurSensitive: true,
+    mutedWords: [],
   },
 };
 
-function ToggleRow({ title, description, checked, onChange, badge }) {
+const FONT_SIZES = { small: "15px", default: "16px", large: "18px" };
+const USERNAME_RE = /^[a-zA-Z0-9_.]{3,24}$/;
+const MAX_MUTED_WORDS = 30;
+
+const NAV_GROUPS = [
+  {
+    label: "Account",
+    items: [
+      { id: "profile", label: "Profile", icon: UserCircleIcon },
+      { id: "security", label: "Security & data", icon: KeyIcon },
+    ],
+  },
+  {
+    label: "Preferences",
+    items: [
+      { id: "appearance", label: "Appearance", icon: PaintBrushIcon },
+      { id: "feed", label: "Stories & feed", icon: ChatBubbleLeftRightIcon },
+      { id: "notifications", label: "Notifications", icon: BellIcon },
+    ],
+  },
+  {
+    label: "Privacy & safety",
+    items: [
+      { id: "privacy", label: "Privacy", icon: ShieldCheckIcon },
+      { id: "safety", label: "Blocked & muted", icon: NoSymbolIcon },
+    ],
+  },
+  {
+    label: "Help",
+    items: [{ id: "about", label: "About Senako", icon: InformationCircleIcon }],
+  },
+];
+
+const ALL_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+
+const SECTION_INFO = {
+  profile: ["Profile", "How you appear across Senako."],
+  security: ["Security & data", "Protect your account and manage your data."],
+  appearance: ["Appearance", "Theme and text size for this device."],
+  feed: ["Stories & feed", "Who sees your stories and how your feed looks."],
+  notifications: ["Notifications", "Choose what is worth interrupting you for."],
+  privacy: ["Privacy", "Control who can find and reach you."],
+  safety: ["Blocked & muted", "Filter what you see and who can reach you."],
+  about: ["About Senako", "What Senako is and who builds it."],
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Small UI pieces                                                            */
+/* -------------------------------------------------------------------------- */
+
+function Card({ children, tone = "default", className = "" }) {
+  const tones = {
+    default: "border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900",
+    danger:
+      "border-rose-200 bg-rose-50/50 dark:border-rose-900/60 dark:bg-rose-950/20",
+  };
   return (
-    <div className="flex items-center justify-between gap-4 py-4">
+    <div className={`rounded-2xl border ${tones[tone]} ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+function RowGroup({ children }) {
+  return (
+    <Card className="divide-y divide-slate-100 px-4 dark:divide-slate-800">
+      {children}
+    </Card>
+  );
+}
+
+function ToggleRow({ title, description, checked, onChange, badge, disabled }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-3.5">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             {title}
           </p>
           {badge && (
-            <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#4F26E2] dark:bg-violet-950 dark:text-violet-300">
+            <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-[#4F26E2] dark:bg-violet-950 dark:text-violet-300">
               {badge}
             </span>
           )}
@@ -84,8 +191,10 @@ function ToggleRow({ title, description, checked, onChange, badge }) {
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={title}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-[#5B32EA]/40 ${
+        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B32EA]/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-900 ${
           checked ? "bg-[#5B32EA]" : "bg-slate-200 dark:bg-slate-700"
         }`}
       >
@@ -99,123 +208,226 @@ function ToggleRow({ title, description, checked, onChange, badge }) {
   );
 }
 
+function Segmented({ options, value, onChange, label }) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="grid gap-2"
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+    >
+      {options.map((opt) => {
+        const selected = value === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(opt.id)}
+            className={`rounded-xl border-2 px-3 py-2.5 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B32EA]/50 ${
+              selected
+                ? "border-[#5B32EA] bg-violet-50 dark:border-violet-500 dark:bg-violet-950/40"
+                : "border-slate-200 hover:border-violet-300 dark:border-slate-800 dark:hover:border-slate-700"
+            }`}
+          >
+            <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+              {opt.label}
+            </span>
+            {opt.desc && (
+              <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+                {opt.desc}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Field({ label, hint, error, children, counter }) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <label className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+          {label}
+        </label>
+        {counter && (
+          <span className="text-xs text-slate-400 dark:text-slate-500">
+            {counter}
+          </span>
+        )}
+      </div>
+      {children}
+      {error ? (
+        <p className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">
+          {error}
+        </p>
+      ) : (
+        hint && (
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+            {hint}
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+const inputClass =
+  "w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#5B32EA] focus:bg-white focus:ring-2 focus:ring-[#5B32EA]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:bg-slate-800";
+
+/* -------------------------------------------------------------------------- */
+/*  Main component                                                             */
+/* -------------------------------------------------------------------------- */
+
 export default function SettingsPanel({ isModal = false, onClose }) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
 
   const [currentUser, setCurrentUser] = useState(null);
   const [userDocData, setUserDocData] = useState(null);
-  const [activeTab, setActiveTab] = useState("appearance");
-  const [saving, setSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState(null);
 
-  // Profile fields
-  const [username, setUsername] = useState("");
-  const [bio, setBio] = useState("");
-  const [jobTitle, setJobTitle] = useState("");
+  const [activeTab, setActiveTab] = useState("profile");
+  const [mobileView, setMobileView] = useState("menu"); // "menu" | "section"
 
-  // Privacy, Experience & Notification settings
-  const [privacy, setPrivacy] = useState(DEFAULT_SETTINGS.privacy);
-  const [experience, setExperience] = useState(DEFAULT_SETTINGS.experience);
-  const [notifications, setNotifications] = useState(
-    DEFAULT_SETTINGS.notifications
-  );
-
-  // Track initial snapshot to show unsaved changes badge
+  const [draft, setDraft] = useState(null);
   const [initialSnapshot, setInitialSnapshot] = useState("");
+  const hydratedRef = useRef(false);
+  const savedFontScaleRef = useRef("default");
+
+  const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState(null);
+  const toastTimer = useRef(null);
+
+  const [mutedInput, setMutedInput] = useState("");
+  const [blocked, setBlocked] = useState([]);
+  const [blockedLoaded, setBlockedLoaded] = useState(false);
+
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  /* ------------------------------ Auth + data ----------------------------- */
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-    });
+    const unsub = onAuthStateChanged(auth, (user) => setCurrentUser(user));
     return () => unsub();
   }, []);
 
   useEffect(() => {
     if (!currentUser?.uid) return;
+    hydratedRef.current = false;
 
     const unsub = onSnapshot(doc(db, "users", currentUser.uid), (snap) => {
       const data = snap.exists() ? snap.data() : {};
       setUserDocData(data);
 
-      const nextUsername =
-        data.username ||
-        data.name ||
-        currentUser.displayName ||
-        currentUser.email?.split("@")[0] ||
-        "";
-      const nextBio = data.bio || "";
-      const nextJobTitle = data.jobTitle || "";
-      const nextPrivacy = {
-        ...DEFAULT_SETTINGS.privacy,
-        ...(data.settings?.privacy || {}),
-      };
-      const nextExperience = {
-        ...DEFAULT_SETTINGS.experience,
-        ...(data.settings?.experience || {}),
-      };
-      const nextNotifications = {
-        ...DEFAULT_SETTINGS.notifications,
-        ...(data.settings?.notifications || {}),
-      };
+      // Hydrate the form once. Later snapshots (e.g. after a theme change)
+      // must not overwrite what the person is typing.
+      if (hydratedRef.current) return;
+      hydratedRef.current = true;
 
-      setUsername(nextUsername);
-      setBio(nextBio);
-      setJobTitle(nextJobTitle);
-      setPrivacy(nextPrivacy);
-      setExperience(nextExperience);
-      setNotifications(nextNotifications);
-
-      setInitialSnapshot(
-        JSON.stringify({
-          username: nextUsername,
-          bio: nextBio,
-          jobTitle: nextJobTitle,
-          privacy: nextPrivacy,
-          experience: nextExperience,
-          notifications: nextNotifications,
-        })
-      );
+      const next = {
+        username:
+          data.username ||
+          data.name ||
+          currentUser.displayName ||
+          currentUser.email?.split("@")[0] ||
+          "",
+        bio: data.bio || "",
+        jobTitle: data.jobTitle || "",
+        privacy: { ...DEFAULT_SETTINGS.privacy, ...(data.settings?.privacy || {}) },
+        experience: {
+          ...DEFAULT_SETTINGS.experience,
+          ...(data.settings?.experience || {}),
+        },
+        notifications: {
+          ...DEFAULT_SETTINGS.notifications,
+          ...(data.settings?.notifications || {}),
+        },
+        safety: { ...DEFAULT_SETTINGS.safety, ...(data.settings?.safety || {}) },
+      };
+      savedFontScaleRef.current = next.experience.fontScale;
+      setDraft(next);
+      setInitialSnapshot(JSON.stringify(next));
     });
 
     return () => unsub();
   }, [currentUser]);
 
-  const hasUnsavedChanges = useMemo(() => {
-    const current = JSON.stringify({
-      username,
-      bio,
-      jobTitle,
-      privacy,
-      experience,
-      notifications,
-    });
-    return initialSnapshot !== "" && current !== initialSnapshot;
-  }, [
-    username,
-    bio,
-    jobTitle,
-    privacy,
-    experience,
-    notifications,
-    initialSnapshot,
-  ]);
+  // Blocked accounts: users/{uid}/blocked/{blockedUid} -> { username, blockedAt }
+  useEffect(() => {
+    if (!currentUser?.uid || activeTab !== "safety") return;
+    const unsub = onSnapshot(
+      collection(db, "users", currentUser.uid, "blocked"),
+      (snap) => {
+        setBlocked(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setBlockedLoaded(true);
+      },
+      () => setBlockedLoaded(true)
+    );
+    return () => unsub();
+  }, [currentUser, activeTab]);
+
+  // Live text-size preview; restore the saved size when the panel closes.
+  useEffect(() => {
+    if (!draft || typeof document === "undefined") return;
+    document.documentElement.style.fontSize =
+      FONT_SIZES[draft.experience.fontScale] || FONT_SIZES.default;
+  }, [draft?.experience.fontScale]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    return () => {
+      if (typeof document === "undefined") return;
+      document.documentElement.style.fontSize =
+        FONT_SIZES[savedFontScaleRef.current] || FONT_SIZES.default;
+    };
+  }, []);
+
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+
+  /* ------------------------------- Derived -------------------------------- */
+
+  const hasUnsavedChanges = useMemo(
+    () => !!draft && initialSnapshot !== "" && JSON.stringify(draft) !== initialSnapshot,
+    [draft, initialSnapshot]
+  );
+
+  const usernameError = useMemo(() => {
+    if (!draft) return "";
+    const u = draft.username.trim();
+    if (!u) return "Choose a username.";
+    if (!USERNAME_RE.test(u))
+      return "Use 3–24 letters, numbers, dots or underscores. No spaces.";
+    return "";
+  }, [draft]);
+
+  /* -------------------------------- Helpers ------------------------------- */
 
   function showToast(type, text) {
-    setStatusMessage({ type, text });
-    setTimeout(() => setStatusMessage(null), 3500);
+    clearTimeout(toastTimer.current);
+    setToast({ type, text });
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
   }
 
-  function handleResetDefaults() {
-    setPrivacy(DEFAULT_SETTINGS.privacy);
-    setExperience(DEFAULT_SETTINGS.experience);
-    setNotifications(DEFAULT_SETTINGS.notifications);
-    setTheme("light");
-    showToast(
-      "success",
-      "Reset preferences to default. Click Save Changes to sync."
-    );
+  function patch(section, key, value) {
+    setDraft((d) => ({ ...d, [section]: { ...d[section], [key]: value } }));
   }
+
+  function setField(key, value) {
+    setDraft((d) => ({ ...d, [key]: value }));
+  }
+
+  function openTab(id) {
+    setActiveTab(id);
+    setMobileView("section");
+  }
+
+  /* -------------------------------- Actions ------------------------------- */
 
   async function syncActivityStatusVisibility(allowStatus) {
     if (!currentUser?.uid) return;
@@ -223,10 +435,7 @@ export default function SettingsPanel({ isModal = false, onClose }) {
     try {
       await setDoc(
         doc(db, "users", uid),
-        {
-          isOnline: allowStatus,
-          lastSeen: serverTimestamp(),
-        },
+        { isOnline: allowStatus, lastSeen: serverTimestamp() },
         { merge: true }
       );
 
@@ -259,29 +468,58 @@ export default function SettingsPanel({ isModal = false, onClose }) {
 
   async function handleSaveAll(e) {
     if (e) e.preventDefault();
-    if (!currentUser?.uid || saving) return;
+    if (!currentUser?.uid || !draft || saving) return;
 
-    const cleanUsername = username.trim().replace(/\s+/g, "");
-    if (!cleanUsername) {
-      showToast("error", "Username cannot be empty.");
+    if (usernameError) {
+      setActiveTab("profile");
+      setMobileView("section");
+      showToast("error", usernameError);
       return;
     }
 
+    const cleanUsername = draft.username.trim();
+    const cleanDraft = {
+      ...draft,
+      username: cleanUsername,
+      bio: draft.bio.trim(),
+      jobTitle: draft.jobTitle.trim(),
+    };
+
     try {
       setSaving(true);
+
+      // Username must be unique (case-insensitive).
+      const initial = JSON.parse(initialSnapshot);
+      if (cleanUsername.toLowerCase() !== (initial.username || "").toLowerCase()) {
+        const q = query(
+          collection(db, "users"),
+          where("usernameLower", "==", cleanUsername.toLowerCase()),
+          limit(2)
+        );
+        const res = await getDocs(q);
+        const taken = res.docs.some((d) => d.id !== currentUser.uid);
+        if (taken) {
+          setActiveTab("profile");
+          setMobileView("section");
+          showToast("error", `@${cleanUsername} is already taken. Try another.`);
+          return;
+        }
+      }
 
       await setDoc(
         doc(db, "users", currentUser.uid),
         {
           uid: currentUser.uid,
           username: cleanUsername,
-          bio: bio.trim(),
-          jobTitle: jobTitle.trim(),
+          usernameLower: cleanUsername.toLowerCase(),
+          bio: cleanDraft.bio,
+          jobTitle: cleanDraft.jobTitle,
           settings: {
             theme,
-            privacy,
-            experience,
-            notifications,
+            privacy: cleanDraft.privacy,
+            experience: cleanDraft.experience,
+            notifications: cleanDraft.notifications,
+            safety: cleanDraft.safety,
           },
           updatedAt: serverTimestamp(),
         },
@@ -292,26 +530,37 @@ export default function SettingsPanel({ isModal = false, onClose }) {
         await updateProfile(currentUser, { displayName: cleanUsername });
       }
 
-      await syncActivityStatusVisibility(privacy.showActivityStatus);
+      if (cleanDraft.privacy.showActivityStatus !== initial.privacy?.showActivityStatus) {
+        await syncActivityStatusVisibility(cleanDraft.privacy.showActivityStatus);
+      }
 
-      setInitialSnapshot(
-        JSON.stringify({
-          username: cleanUsername,
-          bio: bio.trim(),
-          jobTitle: jobTitle.trim(),
-          privacy,
-          experience,
-          notifications,
-        })
-      );
-
-      showToast("success", "Settings saved and synced!");
+      savedFontScaleRef.current = cleanDraft.experience.fontScale;
+      setDraft(cleanDraft);
+      setInitialSnapshot(JSON.stringify(cleanDraft));
+      showToast("success", "Changes saved.");
     } catch (err) {
       console.error("Failed to save settings:", err);
-      showToast("error", err.message || "Could not save settings.");
+      showToast("error", err.message || "Could not save changes. Try again.");
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleDiscard() {
+    if (!initialSnapshot) return;
+    setDraft(JSON.parse(initialSnapshot));
+  }
+
+  function handleResetDefaults() {
+    setDraft((d) => ({
+      ...d,
+      privacy: DEFAULT_SETTINGS.privacy,
+      experience: DEFAULT_SETTINGS.experience,
+      notifications: DEFAULT_SETTINGS.notifications,
+      safety: DEFAULT_SETTINGS.safety,
+    }));
+    setTheme("light");
+    showToast("success", "Preferences reset. Save changes to keep them.");
   }
 
   async function handleThemeChange(nextTheme) {
@@ -320,10 +569,7 @@ export default function SettingsPanel({ isModal = false, onClose }) {
     try {
       await setDoc(
         doc(db, "users", currentUser.uid),
-        {
-          settings: { theme: nextTheme },
-          updatedAt: serverTimestamp(),
-        },
+        { settings: { theme: nextTheme }, updatedAt: serverTimestamp() },
         { merge: true }
       );
     } catch (err) {
@@ -336,26 +582,27 @@ export default function SettingsPanel({ isModal = false, onClose }) {
     const shareUrl = `${window.location.origin}/profile/${currentUser.uid}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast("success", "Profile link copied to clipboard.");
+      showToast("success", "Profile link copied.");
     } catch {
-      showToast("error", "Could not copy link automatically.");
+      showToast("error", "Could not copy the link. Copy it from your browser instead.");
     }
   }
 
   function handleDownloadAccountSummary() {
-    if (!currentUser || typeof window === "undefined") return;
+    if (!currentUser || !draft || typeof window === "undefined") return;
     const payload = {
       exportedAt: new Date().toISOString(),
       uid: currentUser.uid,
       email: currentUser.email || "",
-      username: username || currentUser.displayName || "",
-      bio,
-      jobTitle,
+      username: draft.username || currentUser.displayName || "",
+      bio: draft.bio,
+      jobTitle: draft.jobTitle,
       settings: {
         theme,
-        privacy,
-        experience,
-        notifications,
+        privacy: draft.privacy,
+        experience: draft.experience,
+        notifications: draft.notifications,
+        safety: draft.safety,
       },
       profileMetadata: {
         createdAt: userDocData?.createdAt?.toDate?.()?.toISOString?.() || null,
@@ -372,20 +619,20 @@ export default function SettingsPanel({ isModal = false, onClose }) {
     a.download = `senako-account-${currentUser.uid.slice(0, 8)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast("success", "Downloaded your Senako account & settings backup.");
+    showToast("success", "Backup downloaded.");
   }
 
   async function handlePasswordReset() {
     if (!currentUser?.email) {
-      showToast("error", "No email address associated with this account.");
+      showToast("error", "This account has no email address.");
       return;
     }
     try {
       await sendPasswordResetEmail(auth, currentUser.email);
-      showToast("success", `Password reset link sent to ${currentUser.email}`);
+      showToast("success", `Reset link sent to ${currentUser.email}.`);
     } catch (err) {
       console.error("Password reset error:", err);
-      showToast("error", err.message || "Failed to send reset email.");
+      showToast("error", err.message || "Could not send the reset email.");
     }
   }
 
@@ -395,646 +642,898 @@ export default function SettingsPanel({ isModal = false, onClose }) {
     router.push("/auth/signin");
   }
 
-  const tabs = [
-    { id: "appearance", label: "Display & Theme", icon: SunIcon },
-    { id: "account", label: "Edit Profile", icon: UserCircleIcon },
-    { id: "experience", label: "Stories & Feed", icon: ChatBubbleLeftRightIcon },
-    { id: "privacy", label: "Privacy & Safety", icon: ShieldCheckIcon },
-    { id: "notifications", label: "Notifications", icon: BellIcon },
-    { id: "security", label: "Security & Data", icon: KeyIcon },
-    { id: "about", label: "About Senako", icon: InformationCircleIcon },
-  ];
+  function addMutedWord() {
+    const word = mutedInput.trim().toLowerCase();
+    if (!word) return;
+    const list = draft.safety.mutedWords;
+    if (list.includes(word)) {
+      setMutedInput("");
+      return;
+    }
+    if (list.length >= MAX_MUTED_WORDS) {
+      showToast("error", `You can mute up to ${MAX_MUTED_WORDS} words.`);
+      return;
+    }
+    patch("safety", "mutedWords", [...list, word]);
+    setMutedInput("");
+  }
 
-  const content = (
-    <div className="mx-auto w-full max-w-2xl overflow-hidden rounded-3xl border border-indigo-950/10 bg-white/95 shadow-2xl backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-violet-50/70 via-white to-indigo-50/50 px-6 py-4 dark:border-slate-800 dark:from-violet-950/30 dark:via-slate-900 dark:to-indigo-950/20">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-extrabold tracking-tight text-[#1E1648] dark:text-white">
-              Settings
-            </h1>
-            {hasUnsavedChanges && (
-              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
-                Unsaved changes
-              </span>
-            )}
+  function removeMutedWord(word) {
+    patch(
+      "safety",
+      "mutedWords",
+      draft.safety.mutedWords.filter((w) => w !== word)
+    );
+  }
+
+  async function handleUnblock(id, name) {
+    if (!currentUser?.uid) return;
+    try {
+      await deleteDoc(doc(db, "users", currentUser.uid, "blocked", id));
+      showToast("success", `${name ? "@" + name : "Account"} unblocked.`);
+    } catch (err) {
+      console.error("Unblock error:", err);
+      showToast("error", "Could not unblock. Try again.");
+    }
+  }
+
+  async function handleDeleteAccount() {
+    const user = auth.currentUser;
+    if (!user || deleteConfirm !== "DELETE" || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    const uid = user.uid;
+    const usesPassword = user.providerData.some((p) => p.providerId === "password");
+
+    try {
+      if (usesPassword) {
+        const cred = EmailAuthProvider.credential(user.email, deletePassword);
+        await reauthenticateWithCredential(user, cred);
+        await deleteDoc(doc(db, "users", uid));
+        if (rtdb) await rtdbRemove(rtdbRef(rtdb, `/status/${uid}`)).catch(() => {});
+        await deleteUser(user);
+      } else {
+        await deleteUser(user);
+        await deleteDoc(doc(db, "users", uid)).catch(() => {});
+        if (rtdb) await rtdbRemove(rtdbRef(rtdb, `/status/${uid}`)).catch(() => {});
+      }
+      onClose?.();
+      router.push("/auth/signin");
+    } catch (err) {
+      console.error("Delete account error:", err);
+      if (
+        err.code === "auth/wrong-password" ||
+        err.code === "auth/invalid-credential"
+      ) {
+        setDeleteError("That password is incorrect.");
+      } else if (err.code === "auth/requires-recent-login") {
+        setDeleteError("For security, sign out and sign in again, then retry.");
+      } else {
+        setDeleteError(err.message || "Could not delete the account.");
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  /* -------------------------------- Sections ------------------------------ */
+
+  function renderProfile() {
+    return (
+      <div className="space-y-5">
+        <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-3">
+            <Avatar name={draft.username} size="lg" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                @{draft.username || "username"}
+              </p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                {currentUser?.email}
+              </p>
+            </div>
           </div>
-        </div>
-
-        {isModal && (
           <button
             type="button"
-            aria-label="Close Settings"
-            onClick={onClose}
-            className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            onClick={handleCopyProfileLink}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-violet-50 hover:text-[#4F26E2] dark:border-slate-700 dark:text-slate-200 dark:hover:bg-violet-950/50 dark:hover:text-violet-300"
           >
-            <XMarkIcon className="h-5 w-5" />
+            <LinkIcon className="h-4 w-4" />
+            Copy profile link
+          </button>
+        </Card>
+
+        <Field
+          label="Username"
+          error={usernameError}
+          hint="This is how people find and mention you."
+        >
+          <div className="relative">
+            <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-sm text-slate-400">
+              @
+            </span>
+            <input
+              type="text"
+              value={draft.username}
+              onChange={(e) => setField("username", e.target.value.replace(/\s+/g, ""))}
+              maxLength={24}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="yourname"
+              className={`${inputClass} pl-8`}
+            />
+          </div>
+        </Field>
+
+        <Field label="Tagline" hint="A short line under your name, like your role or what you care about.">
+          <input
+            type="text"
+            value={draft.jobTitle}
+            onChange={(e) => setField("jobTitle", e.target.value)}
+            maxLength={60}
+            placeholder="Software engineer, storyteller"
+            className={inputClass}
+          />
+        </Field>
+
+        <Field label="Bio" counter={`${draft.bio.length}/240`}>
+          <textarea
+            rows={4}
+            maxLength={240}
+            value={draft.bio}
+            onChange={(e) => setField("bio", e.target.value)}
+            placeholder="Tell people what kind of stories you share."
+            className={`${inputClass} resize-none`}
+          />
+        </Field>
+      </div>
+    );
+  }
+
+  function renderAppearance() {
+    const themes = [
+      { id: "light", label: "Light", icon: SunIcon },
+      { id: "dark", label: "Dark", icon: MoonIcon },
+      { id: "system", label: "System", icon: ComputerDesktopIcon },
+    ];
+    return (
+      <div className="space-y-6">
+        <div>
+          <h3 className="mb-2.5 text-sm font-semibold text-slate-900 dark:text-white">
+            Theme
+          </h3>
+          <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2.5">
+            {themes.map((t) => {
+              const Icon = t.icon;
+              const selected = theme === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => handleThemeChange(t.id)}
+                  className={`flex flex-col items-center gap-2 rounded-2xl border-2 px-3 py-4 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B32EA]/50 ${
+                    selected
+                      ? "border-[#5B32EA] bg-violet-50 text-[#4F26E2] dark:border-violet-500 dark:bg-violet-950/40 dark:text-violet-300"
+                      : "border-slate-200 text-slate-600 hover:border-violet-300 dark:border-slate-800 dark:text-slate-300 dark:hover:border-slate-700"
+                  }`}
+                >
+                  <Icon className="h-6 w-6" />
+                  <span className="text-sm font-semibold">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            Theme applies right away. System follows your device setting.
+          </p>
+        </div>
+
+        <div>
+          <h3 className="mb-2.5 text-sm font-semibold text-slate-900 dark:text-white">
+            Text size
+          </h3>
+          <Segmented
+            label="Text size"
+            value={draft.experience.fontScale}
+            onChange={(v) => patch("experience", "fontScale", v)}
+            options={[
+              { id: "small", label: "Small" },
+              { id: "default", label: "Default" },
+              { id: "large", label: "Large" },
+            ]}
+          />
+          <Card className="mt-3 p-4">
+            <p className="text-sm text-slate-700 dark:text-slate-300">
+              This is how stories and comments will read. Pick the size that is
+              comfortable for long reading.
+            </p>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  function renderFeed() {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h3 className="mb-1 text-sm font-semibold text-slate-900 dark:text-white">
+            Who sees new stories
+          </h3>
+          <p className="mb-2.5 text-xs text-slate-500 dark:text-slate-400">
+            This is the default audience. You can still change it on each story.
+          </p>
+          <Segmented
+            label="Default story audience"
+            value={draft.experience.defaultVisibility}
+            onChange={(v) => patch("experience", "defaultVisibility", v)}
+            options={[
+              { id: "public", label: "Everyone", desc: "Anyone on Senako" },
+              { id: "mutuals", label: "Mutual friends", desc: "People who follow you back" },
+            ]}
+          />
+        </div>
+
+        <RowGroup>
+          <ToggleRow
+            title="Allow story replies"
+            description="Friends can reply to your 24-hour stories."
+            checked={draft.experience.allowStoryReplies}
+            onChange={(v) => patch("experience", "allowStoryReplies", v)}
+          />
+          <ToggleRow
+            title="Show Relate and Support counts"
+            description="Display the counts on posts in your feed."
+            checked={draft.experience.showRelateSupportBadges}
+            onChange={(v) => patch("experience", "showRelateSupportBadges", v)}
+          />
+          <ToggleRow
+            title="Compact feed"
+            description="Less spacing between posts, so you see more at once."
+            checked={draft.experience.compactFeedCards}
+            onChange={(v) => patch("experience", "compactFeedCards", v)}
+          />
+        </RowGroup>
+      </div>
+    );
+  }
+
+  function renderNotifications() {
+    const n = draft.notifications;
+    return (
+      <div className="space-y-6">
+        <RowGroup>
+          <ToggleRow
+            title="New posts from mutual friends"
+            description="When a mutual friend shares a new story."
+            checked={n.mutualPosts}
+            onChange={(v) => patch("notifications", "mutualPosts", v)}
+          />
+          <ToggleRow
+            title="Mentions"
+            description="When someone mentions your @username."
+            checked={n.mentions}
+            onChange={(v) => patch("notifications", "mentions", v)}
+          />
+          <ToggleRow
+            title="Comments"
+            description="When someone comments on your story."
+            checked={n.comments}
+            onChange={(v) => patch("notifications", "comments", v)}
+          />
+          <ToggleRow
+            title="Reactions"
+            description="When people react to your posts."
+            checked={n.reactions}
+            onChange={(v) => patch("notifications", "reactions", v)}
+          />
+          <ToggleRow
+            title="New followers"
+            description="When someone follows you or follows back."
+            checked={n.newFollowers}
+            onChange={(v) => patch("notifications", "newFollowers", v)}
+          />
+        </RowGroup>
+
+        <RowGroup>
+          <ToggleRow
+            title="Weekly email digest"
+            description="One email a week with the best stories from people you follow."
+            checked={n.weeklyDigest}
+            onChange={(v) => patch("notifications", "weeklyDigest", v)}
+          />
+          <div className="py-3.5">
+            <ToggleRow
+              title="Quiet hours"
+              description="Pause notifications during these hours."
+              checked={n.quietHoursEnabled}
+              onChange={(v) => patch("notifications", "quietHoursEnabled", v)}
+            />
+            {n.quietHoursEnabled && (
+              <div className="mt-1 grid grid-cols-2 gap-3 pb-1">
+                <Field label="From">
+                  <input
+                    type="time"
+                    value={n.quietStart}
+                    onChange={(e) => patch("notifications", "quietStart", e.target.value)}
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Until">
+                  <input
+                    type="time"
+                    value={n.quietEnd}
+                    onChange={(e) => patch("notifications", "quietEnd", e.target.value)}
+                    className={inputClass}
+                  />
+                </Field>
+              </div>
+            )}
+          </div>
+        </RowGroup>
+      </div>
+    );
+  }
+
+  function renderPrivacy() {
+    return (
+      <RowGroup>
+        <ToggleRow
+          title="Private account"
+          description="Only approved followers can see your posts and stories."
+          checked={draft.privacy.privateAccount}
+          onChange={(v) => patch("privacy", "privateAccount", v)}
+        />
+        <ToggleRow
+          title="Appear in search and suggestions"
+          description="Let people find you by username."
+          checked={draft.privacy.showInSearch}
+          onChange={(v) => patch("privacy", "showInSearch", v)}
+        />
+        <ToggleRow
+          title="Allow @mentions"
+          description="Let other members tag you in posts and comments."
+          checked={draft.privacy.allowMentions}
+          onChange={(v) => patch("privacy", "allowMentions", v)}
+        />
+        <ToggleRow
+          title="Allow direct messages"
+          description="People you follow can start a conversation with you."
+          checked={draft.privacy.allowDirectMessages}
+          onChange={(v) => patch("privacy", "allowDirectMessages", v)}
+        />
+        <ToggleRow
+          title="Show active status"
+          badge="Live"
+          description="Let others see when you are online or recently active."
+          checked={draft.privacy.showActivityStatus}
+          onChange={(v) => patch("privacy", "showActivityStatus", v)}
+        />
+      </RowGroup>
+    );
+  }
+
+  function renderSafety() {
+    const words = draft.safety.mutedWords;
+    return (
+      <div className="space-y-6">
+        <RowGroup>
+          <ToggleRow
+            title="Blur sensitive stories"
+            description="Stories marked sensitive stay blurred until you tap to view."
+            checked={draft.safety.blurSensitive}
+            onChange={(v) => patch("safety", "blurSensitive", v)}
+          />
+        </RowGroup>
+
+        <div>
+          <h3 className="mb-1 text-sm font-semibold text-slate-900 dark:text-white">
+            Muted words
+          </h3>
+          <p className="mb-2.5 text-xs text-slate-500 dark:text-slate-400">
+            Posts and comments containing these words are hidden from your feed.
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={mutedInput}
+              onChange={(e) => setMutedInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addMutedWord();
+                }
+              }}
+              maxLength={40}
+              placeholder="Add a word or phrase"
+              className={inputClass}
+            />
+            <button
+              type="button"
+              onClick={addMutedWord}
+              disabled={!mutedInput.trim()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#5B32EA] px-4 text-sm font-semibold text-white transition hover:bg-[#4F26E2] disabled:opacity-40"
+            >
+              <PlusIcon className="h-4 w-4" />
+              Add
+            </button>
+          </div>
+
+          {words.length === 0 ? (
+            <p className="mt-3 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <EyeSlashIcon className="h-4 w-4" />
+              No muted words yet.
+            </p>
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {words.map((w) => (
+                <span
+                  key={w}
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-1 pl-3 pr-1.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  {w}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${w}`}
+                    onClick={() => removeMutedWord(w)}
+                    className="rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    <XMarkIcon className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <h3 className="mb-2.5 text-sm font-semibold text-slate-900 dark:text-white">
+            Blocked accounts
+          </h3>
+          {!blockedLoaded ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">Loading…</p>
+          ) : blocked.length === 0 ? (
+            <Card className="p-4">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                You have not blocked anyone. Block someone from their profile
+                and they will show up here.
+              </p>
+            </Card>
+          ) : (
+            <Card className="divide-y divide-slate-100 dark:divide-slate-800">
+              {blocked.map((b) => (
+                <div key={b.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar name={b.username} />
+                    <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                      @{b.username || "unknown"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleUnblock(b.id, b.username)}
+                    className="shrink-0 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Unblock
+                  </button>
+                </div>
+              ))}
+            </Card>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderSecurity() {
+    const usesPassword = currentUser?.providerData?.some((p) => p.providerId === "password");
+    return (
+      <div className="space-y-4">
+        <ActionCard
+          title="Reset password"
+          description={`We will email a reset link to ${currentUser?.email || "your address"}.`}
+          action={
+            <button
+              type="button"
+              onClick={handlePasswordReset}
+              className="rounded-xl border border-[#5B32EA]/40 px-4 py-2 text-xs font-semibold text-[#5B32EA] transition hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/50"
+            >
+              Send reset email
+            </button>
+          }
+        />
+
+        <ActionCard
+          title="Download your data"
+          description="Get a JSON copy of your profile and preferences."
+          action={
+            <button
+              type="button"
+              onClick={handleDownloadAccountSummary}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+            >
+              <ArrowDownTrayIcon className="h-4 w-4" />
+              Export JSON
+            </button>
+          }
+        />
+
+        <ActionCard
+          title="Reset preferences"
+          description="Return privacy, feed, notification and safety settings to their defaults. Your profile is not changed."
+          action={
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+            >
+              <ArrowUturnLeftIcon className="h-4 w-4" />
+              Reset to defaults
+            </button>
+          }
+        />
+
+        <ActionCard
+          title="Sign out"
+          description="End your session on this browser."
+          action={
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-700 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+            >
+              <ArrowRightOnRectangleIcon className="h-4 w-4" />
+              Sign out
+            </button>
+          }
+        />
+
+        <Card tone="danger" className="p-4">
+          <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
+            Delete account
+          </p>
+          <p className="mt-0.5 text-xs text-rose-700/80 dark:text-rose-300/80">
+            Permanently removes your account and profile. This cannot be undone.
+          </p>
+
+          {!deleteOpen ? (
+            <button
+              type="button"
+              onClick={() => setDeleteOpen(true)}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-rose-300 px-4 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/50"
+            >
+              <TrashIcon className="h-4 w-4" />
+              Delete my account
+            </button>
+          ) : (
+            <div className="mt-3 space-y-3">
+              {usesPassword && (
+                <Field label="Your password">
+                  <input
+                    type="password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    autoComplete="current-password"
+                    className={inputClass}
+                  />
+                </Field>
+              )}
+              <Field label="Type DELETE to confirm" error={deleteError}>
+                <input
+                  type="text"
+                  value={deleteConfirm}
+                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  autoCapitalize="characters"
+                  className={inputClass}
+                />
+              </Field>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleDeleteAccount}
+                  disabled={
+                    deleting ||
+                    deleteConfirm !== "DELETE" ||
+                    (usesPassword && !deletePassword)
+                  }
+                  className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-40"
+                >
+                  {deleting ? "Deleting…" : "Delete permanently"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteOpen(false);
+                    setDeleteConfirm("");
+                    setDeletePassword("");
+                    setDeleteError("");
+                  }}
+                  className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-white/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
+  function renderAbout() {
+    return (
+      <div className="space-y-4">
+        <Card className="bg-gradient-to-br from-violet-50 via-white to-indigo-50/60 p-5 dark:from-violet-950/40 dark:via-slate-900 dark:to-indigo-950/30">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#6D4AFF] to-[#4F26E2] text-lg font-black text-white shadow-sm">
+                S
+              </span>
+              <div>
+                <h3 className="text-base font-extrabold text-[#1E1648] dark:text-white">
+                  Senako
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Share real life experiences
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full bg-[#E4DEFF] px-3 py-1 text-xs font-semibold text-[#4F26E2] dark:bg-violet-950 dark:text-violet-300">
+              v1.0 Web
+            </span>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+            Senako is a community for sharing real experiences, milestones and
+            reflections with friends and mutual connections, with real-time
+            reactions, comments, mentions and activity alerts.
+          </p>
+        </Card>
+
+        <Card className="p-5">
+          <div className="flex items-center gap-2 text-sm font-bold text-[#1E1648] dark:text-white">
+            <CodeBracketIcon className="h-5 w-5 text-[#5B32EA] dark:text-violet-400" />
+            About the developer
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            Created and engineered by{" "}
+            <span className="font-bold text-slate-900 dark:text-white">Biniyam Tamiru</span>
+            , a full-stack developer focused on clean, responsive and
+            human-centered applications.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <a
+              href="tel:0994883863"
+              className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-violet-100 hover:text-[#4F26E2] dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-violet-950"
+            >
+              Call 0994883863
+            </a>
+            <a
+              href="mailto:biniamtamiru020@gmail.com?subject=Senako%20feedback"
+              className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-violet-100 hover:text-[#4F26E2] dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-violet-950"
+            >
+              Send feedback
+            </a>
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <p className="text-sm font-bold text-[#1E1648] dark:text-white">
+            Community guidelines
+          </p>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+            Share honest stories, respect other people&apos;s privacy and keep
+            comments encouraging.
+          </p>
+        </Card>
+      </div>
+    );
+  }
+
+  const sectionRenderers = {
+    profile: renderProfile,
+    appearance: renderAppearance,
+    feed: renderFeed,
+    notifications: renderNotifications,
+    privacy: renderPrivacy,
+    safety: renderSafety,
+    security: renderSecurity,
+    about: renderAbout,
+  };
+
+  /* --------------------------------- Layout ------------------------------- */
+
+  const [title, subtitle] = SECTION_INFO[activeTab];
+
+  const content = (
+    <div className="relative mx-auto flex h-[min(88vh,780px)] w-full max-w-4xl overflow-hidden rounded-3xl border border-slate-200/70 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      {/* Sidebar */}
+      <aside
+        className={`${
+          mobileView === "menu" ? "flex" : "hidden"
+        } w-full shrink-0 flex-col border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/40 md:flex md:w-64 md:border-r`}
+      >
+        <div className="flex items-center justify-between px-5 pb-3 pt-5">
+          <h1 className="text-xl font-extrabold tracking-tight text-[#1E1648] dark:text-white">
+            Settings
+          </h1>
+          {isModal && (
+            <button
+              type="button"
+              aria-label="Close settings"
+              onClick={onClose}
+              className="rounded-full p-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white md:hidden"
+            >
+              <XMarkIcon className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+
+        {draft && (
+          <button
+            type="button"
+            onClick={() => openTab("profile")}
+            className="mx-3 mb-2 flex items-center gap-3 rounded-2xl p-2.5 text-left transition hover:bg-white dark:hover:bg-slate-800/60"
+          >
+            <Avatar name={draft.username} size="lg" />
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-bold text-slate-900 dark:text-white">
+                @{draft.username || "username"}
+              </span>
+              <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                Edit profile
+              </span>
+            </span>
           </button>
         )}
-      </div>
 
-      {/* Toast Feedback */}
-      {statusMessage && (
-        <div
-          className={`mx-6 mt-4 flex items-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xs ${
-            statusMessage.type === "success"
-              ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/50"
-              : "bg-rose-50 text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/50"
-          }`}
-        >
-          <CheckCircleIcon className="h-4 w-4 shrink-0" />
-          <span>{statusMessage.text}</span>
-        </div>
-      )}
-
-      {/* Vertical Stack: Category Selector on Top + Active Section Below */}
-      <div className="flex flex-col">
         <nav
           aria-label="Settings sections"
-          className="flex gap-1.5 overflow-x-auto border-b border-slate-100 bg-slate-50/60 px-4 py-3 scrollbar-none dark:border-slate-800 dark:bg-slate-950/40"
+          className="flex-1 space-y-4 overflow-y-auto px-3 pb-4 pt-1"
         >
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`flex shrink-0 items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-semibold transition ${
-                  active
-                    ? "bg-[#E4DEFF] font-bold text-[#4F26E2] shadow-2xs dark:bg-violet-950/90 dark:text-violet-300"
-                    : "text-slate-600 hover:bg-white/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Vertical Form Content */}
-        <form onSubmit={handleSaveAll} className="flex flex-col space-y-6 p-6">
-          {/* 1. APPEARANCE (VERTICAL STACKED CARDS) */}
-          {activeTab === "appearance" && (
-            <div className="space-y-4">
-              <div>
-                <h2 className="text-base font-bold text-[#1E1648] dark:text-white">
-                  Appearance & Brightness
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Switch between Bright mode, Dark mode, or match your device
-                  automatically.
-                </p>
-              </div>
-
-              <div className="flex flex-col space-y-2.5">
-                {[
-                  {
-                    id: "light",
-                    label: "Bright Mode",
-                    desc: "Crisp lavender & white daytime view",
-                    icon: SunIcon,
-                  },
-                  {
-                    id: "dark",
-                    label: "Dark Mode",
-                    desc: "Low-glare slate theme for night",
-                    icon: MoonIcon,
-                  },
-                  {
-                    id: "system",
-                    label: "System Default",
-                    desc: "Follows your OS display setting",
-                    icon: ComputerDesktopIcon,
-                  },
-                ].map((option) => {
-                  const Icon = option.icon;
-                  const selected = theme === option.id;
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label}>
+              <p className="mb-1 px-3 text-xs font-medium text-slate-400 dark:text-slate-500">
+                {group.label}
+              </p>
+              <ul className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
                   return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      onClick={() => handleThemeChange(option.id)}
-                      className={`flex w-full items-center justify-between gap-4 rounded-2xl border-2 p-4 text-left transition ${
-                        selected
-                          ? "border-[#5B32EA] bg-violet-50/80 shadow-xs dark:border-violet-500 dark:bg-violet-950/40"
-                          : "border-slate-200/80 hover:border-violet-300 dark:border-slate-800 dark:hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3.5">
-                        <span
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                            selected
-                              ? "bg-[#5B32EA] text-white"
-                              : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                          }`}
-                        >
-                          <Icon className="h-5 w-5" />
-                        </span>
-                        <div>
-                          <span className="block text-sm font-bold text-slate-900 dark:text-white">
-                            {option.label}
-                          </span>
-                          <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
-                            {option.desc}
-                          </span>
-                        </div>
-                      </div>
-
-                      <span
-                        className={`h-4 w-4 shrink-0 rounded-full border-2 ${
-                          selected
-                            ? "border-[#5B32EA] bg-[#5B32EA] ring-4 ring-[#5B32EA]/20"
-                            : "border-slate-300 dark:border-slate-600"
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* 2. ACCOUNT & PROFILE */}
-          {activeTab === "account" && (
-            <div className="flex flex-col space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-[#1E1648] dark:text-white">
-                    Profile Information
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Update how your name and story bio appear across Senako.
-                  </p>
-                </div>
-
-                {currentUser?.uid && (
-                  <button
-                    type="button"
-                    onClick={handleCopyProfileLink}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-violet-50 hover:text-[#4F26E2] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-violet-950/50 dark:hover:text-violet-300"
-                  >
-                    <LinkIcon className="h-3.5 w-3.5" />
-                    <span>Copy Profile Link</span>
-                  </button>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Username (@handle)
-                </label>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="BiniyamTamiru"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-[#5B32EA] focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Tagline / Role
-                </label>
-                <input
-                  type="text"
-                  value={jobTitle}
-                  onChange={(e) => setJobTitle(e.target.value)}
-                  placeholder="Software Engineer • Life Explorer"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-[#5B32EA] focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                    Life Experience Bio
-                  </label>
-                  <span className="text-[11px] text-slate-400">
-                    {bio.length}/240
-                  </span>
-                </div>
-                <textarea
-                  rows={3}
-                  maxLength={240}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  placeholder="Share a little about your journey..."
-                  className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-900 outline-none transition focus:border-[#5B32EA] focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* 3. STORIES & FEED PREFERENCES */}
-          {activeTab === "experience" && (
-            <div className="flex flex-col divide-y divide-slate-100 dark:divide-slate-800">
-              <div className="pb-3">
-                <h2 className="text-base font-bold text-[#1E1648] dark:text-white">
-                  Stories & Experience Feed
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Tailor how your life stories and community reactions behave.
-                </p>
-              </div>
-
-              <div className="py-4">
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Default Story Audience
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Choose who can view newly shared life experiences by default.
-                </p>
-                <div className="mt-3 flex flex-col space-y-2">
-                  {[
-                    {
-                      id: "public",
-                      label: "Everyone (Public)",
-                      sub: "Visible to anyone browsing Senako",
-                    },
-                    {
-                      id: "mutuals",
-                      label: "Mutual Friends Only",
-                      sub: "Visible only to people who follow you back",
-                    },
-                  ].map((opt) => {
-                    const active = experience.defaultVisibility === opt.id;
-                    return (
+                    <li key={item.id}>
                       <button
-                        key={opt.id}
                         type="button"
-                        onClick={() =>
-                          setExperience((prev) => ({
-                            ...prev,
-                            defaultVisibility: opt.id,
-                          }))
-                        }
-                        className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition ${
+                        onClick={() => openTab(item.id)}
+                        aria-current={active ? "page" : undefined}
+                        className={`relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B32EA]/50 ${
                           active
-                            ? "border-[#5B32EA] bg-violet-50/80 dark:border-violet-500 dark:bg-violet-950/40"
-                            : "border-slate-200/80 bg-slate-50/50 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:bg-slate-800"
+                            ? "bg-[#E4DEFF] font-semibold text-[#4F26E2] dark:bg-violet-950/80 dark:text-violet-300"
+                            : "font-medium text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/60 dark:hover:text-white"
                         }`}
                       >
-                        <div>
-                          <span className="block text-xs font-bold text-slate-900 dark:text-white">
-                            {opt.label}
-                          </span>
-                          <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                            {opt.sub}
-                          </span>
-                        </div>
-                        <span
-                          className={`h-3.5 w-3.5 rounded-full border-2 ${
-                            active
-                              ? "border-[#5B32EA] bg-[#5B32EA]"
-                              : "border-slate-300 dark:border-slate-600"
-                          }`}
-                        />
+                        <Icon className="h-5 w-5 shrink-0" />
+                        <span className="flex-1 text-left">{item.label}</span>
+                        <ChevronRightIcon className="h-4 w-4 text-slate-300 dark:text-slate-600 md:hidden" />
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <ToggleRow
-                title="Allow Story Replies"
-                description="Let friends send replies to your 24-hour stories."
-                checked={experience.allowStoryReplies}
-                onChange={(val) =>
-                  setExperience((prev) => ({ ...prev, allowStoryReplies: val }))
-                }
-              />
-
-              <ToggleRow
-                title="Show Relate & Support Counters"
-                description="Display community Relate and Support counts on posts."
-                checked={experience.showRelateSupportBadges}
-                onChange={(val) =>
-                  setExperience((prev) => ({
-                    ...prev,
-                    showRelateSupportBadges: val,
-                  }))
-                }
-              />
-
-              <ToggleRow
-                title="Compact Timeline Cards"
-                description="Tighten spacing between posts for faster browsing."
-                checked={experience.compactFeedCards}
-                onChange={(val) =>
-                  setExperience((prev) => ({ ...prev, compactFeedCards: val }))
-                }
-              />
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
+          ))}
+        </nav>
+
+        <div className="border-t border-slate-100 p-3 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+          >
+            <ArrowRightOnRectangleIcon className="h-5 w-5" />
+            Sign out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main pane */}
+      <main
+        className={`${
+          mobileView === "section" ? "flex" : "hidden"
+        } min-w-0 flex-1 flex-col md:flex`}
+      >
+        <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-4 dark:border-slate-800 md:px-8">
+          <button
+            type="button"
+            aria-label="Back to settings menu"
+            onClick={() => setMobileView("menu")}
+            className="-ml-1 rounded-full p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 md:hidden"
+          >
+            <ChevronLeftIcon className="h-5 w-5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-lg font-bold text-[#1E1648] dark:text-white">
+              {title}
+            </h2>
+            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+              {subtitle}
+            </p>
+          </div>
+          {isModal && (
+            <button
+              type="button"
+              aria-label="Close settings"
+              onClick={onClose}
+              className="hidden rounded-full p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white md:block"
+            >
+              <XMarkIcon className="h-5 w-5" />
+            </button>
           )}
+        </header>
 
-          {/* 4. PRIVACY & SAFETY */}
-          {activeTab === "privacy" && (
-            <div className="flex flex-col divide-y divide-slate-100 dark:divide-slate-800">
-              <div className="pb-3">
-                <h2 className="text-base font-bold text-[#1E1648] dark:text-white">
-                  Privacy & Interactions
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Control who can view your experiences and interact with you.
-                </p>
-              </div>
+        <form
+          onSubmit={handleSaveAll}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
+            {draft ? (
+              sectionRenderers[activeTab]()
+            ) : (
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Loading your settings…
+              </p>
+            )}
+          </div>
 
-              <ToggleRow
-                title="Private Experience Account"
-                description="Only approved followers can see your posts and stories."
-                checked={privacy.privateAccount}
-                onChange={(val) =>
-                  setPrivacy((p) => ({ ...p, privateAccount: val }))
-                }
-              />
-
-              <ToggleRow
-                title="Allow @mentions"
-                description="Let other members tag you in posts and comments."
-                checked={privacy.allowMentions}
-                onChange={(val) =>
-                  setPrivacy((p) => ({ ...p, allowMentions: val }))
-                }
-              />
-
-              <ToggleRow
-                title="Direct Messages"
-                description="Allow people you follow to start direct conversations."
-                checked={privacy.allowDirectMessages}
-                onChange={(val) =>
-                  setPrivacy((p) => ({ ...p, allowDirectMessages: val }))
-                }
-              />
-
-              <ToggleRow
-                title="Show Active Status"
-                badge="Live"
-                description="Let others see when you are online or recently active."
-                checked={privacy.showActivityStatus}
-                onChange={(val) =>
-                  setPrivacy((p) => ({ ...p, showActivityStatus: val }))
-                }
-              />
-            </div>
-          )}
-
-          {/* 5. NOTIFICATION PREFERENCES */}
-          {activeTab === "notifications" && (
-            <div className="flex flex-col divide-y divide-slate-100 dark:divide-slate-800">
-              <div className="pb-3">
-                <h2 className="text-base font-bold text-[#1E1648] dark:text-white">
-                  Notification Preferences
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Choose which social triggers appear in your Notifications
-                  feed.
-                </p>
-              </div>
-
-              <ToggleRow
-                title="Mutual Friend New Posts"
-                description="Notify me when a mutual friend shares a new experience."
-                checked={notifications.mutualPosts}
-                onChange={(val) =>
-                  setNotifications((n) => ({ ...n, mutualPosts: val }))
-                }
-              />
-
-              <ToggleRow
-                title="@Mentions"
-                description="Notify me when someone mentions my @username."
-                checked={notifications.mentions}
-                onChange={(val) =>
-                  setNotifications((n) => ({ ...n, mentions: val }))
-                }
-              />
-
-              <ToggleRow
-                title="Comments on My Posts"
-                description="Notify me when someone comments on my experience."
-                checked={notifications.comments}
-                onChange={(val) =>
-                  setNotifications((n) => ({ ...n, comments: val }))
-                }
-              />
-
-              <ToggleRow
-                title="Reactions & Likes"
-                description="Notify me when people react to my posts."
-                checked={notifications.reactions}
-                onChange={(val) =>
-                  setNotifications((n) => ({ ...n, reactions: val }))
-                }
-              />
-
-              <ToggleRow
-                title="New & Mutual Followers"
-                description="Notify me when someone follows me or follows back."
-                checked={notifications.newFollowers}
-                onChange={(val) =>
-                  setNotifications((n) => ({ ...n, newFollowers: val }))
-                }
-              />
-            </div>
-          )}
-
-          {/* 6. SECURITY, DATA EXPORT & SIGN OUT (VERTICAL STACK) */}
-          {activeTab === "security" && (
-            <div className="flex flex-col space-y-3.5">
-              <div>
-                <h2 className="text-base font-bold text-[#1E1648] dark:text-white">
-                  Account Security & Your Data
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Signed in as{" "}
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    {currentUser?.email || "Member"}
-                  </span>
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 p-4 dark:border-slate-800">
-                <div>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white">
-                    Reset Password
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Send a password reset link to your email address.
-                  </p>
-                </div>
+          {/* Save bar: only shown when something changed */}
+          {hasUnsavedChanges && (
+            <div className="flex items-center justify-between gap-3 border-t border-slate-100 bg-white/95 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 md:px-8">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                You have unsaved changes
+              </p>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handlePasswordReset}
-                  className="w-fit rounded-xl border border-[#5B32EA]/40 px-4 py-2 text-xs font-bold text-[#5B32EA] transition hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-950/50"
+                  onClick={handleDiscard}
+                  disabled={saving}
+                  className="rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  Send Reset Email
+                  Discard
                 </button>
-              </div>
-
-              <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 p-4 dark:border-slate-800">
-                <div>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white">
-                    Download Settings & Profile Backup
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Export a JSON copy of your profile details and preferences.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleDownloadAccountSummary}
-                  className="inline-flex w-fit items-center gap-1.5 rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-200/80 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                >
-                  <ArrowDownTrayIcon className="h-4 w-4" />
-                  <span>Export JSON</span>
-                </button>
-              </div>
-
-              <div className="flex flex-col gap-3 rounded-2xl border border-rose-200/80 bg-rose-50/40 p-4 dark:border-rose-900/50 dark:bg-rose-950/20">
-                <div>
-                  <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
-                    Sign Out of Senako
-                  </p>
-                  <p className="text-xs text-rose-600/80 dark:text-rose-400">
-                    End your current session on this browser.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="inline-flex w-fit items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-700"
-                >
-                  <ArrowRightOnRectangleIcon className="h-4 w-4" />
-                  <span>Log Out</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* 7. ABOUT SENAKO & DEVELOPER (VERTICAL STACK) */}
-          {activeTab === "about" && (
-            <div className="flex flex-col space-y-4">
-              <div className="rounded-2xl border border-indigo-950/10 bg-gradient-to-br from-violet-50/80 via-white to-indigo-50/60 p-4 dark:border-slate-800 dark:from-violet-950/40 dark:via-slate-900 dark:to-indigo-950/30">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#6D4AFF] to-[#4F26E2] text-lg font-black text-white shadow-sm">
-                      S
-                    </span>
-                    <div>
-                      <h2 className="text-base font-extrabold text-[#1E1648] dark:text-white">
-                        About Senako
-                      </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Life Experience & Story Sharing Community
-                      </p>
-                    </div>
-                  </div>
-                  <span className="rounded-full bg-[#E4DEFF] px-3 py-1 text-[11px] font-bold text-[#4F26E2] dark:bg-violet-950 dark:text-violet-300">
-                    v1.0 • Web
-                  </span>
-                </div>
-
-                <p className="mt-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300 sm:text-sm">
-                  Senako is a community platform designed for sharing real life
-                  experiences, daily milestones, stories, and reflections with
-                  friends and mutual connections—complete with real-time
-                  reactions, comments, @mentions, and activity alerts.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200/80 p-4 dark:border-slate-800">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#1E1648] dark:text-white">
-                  <CodeBracketIcon className="h-5 w-5 text-[#5B32EA] dark:text-violet-400" />
-                  <span>About the Developer</span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300 sm:text-sm">
-                  Created and engineered by{" "}
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    Biniyam Tamiru
-                  </span>
-                  , a full-stack developer focused on building clean,
-                  responsive, and human-centered web applications with modern
-                  frontend and cloud tools.
-                </p>
-
-                <div className="mt-3 flex flex-col space-y-2">
-                  {[
-                    "For responses and feedback: Phone 0994883863",
-                    "Email: biniamtamiru020@gmail.com",
-                  ].map((contact) => (
-                    <span
-                      key={contact}
-                      className="w-fit rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                    >
-                      {contact}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200/80 p-4 dark:border-slate-800">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#1E1648] dark:text-white">
-                  <SparklesIcon className="h-4 w-4 text-amber-500" />
-                  <span>Community Spirit</span>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Share authentic stories, respect others&apos; privacy, and
-                  keep conversations encouraging across posts and comments.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200/80 p-4 dark:border-slate-800">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#1E1648] dark:text-white">
-                  <ShieldCheckIcon className="h-4 w-4 text-[#5B32EA] dark:text-violet-400" />
-                  <span>Data & Privacy</span>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Your profile preferences, privacy toggles, and notification
-                  settings are stored securely per account.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Save & Reset Footer */}
-          {activeTab !== "security" && activeTab !== "about" && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={handleResetDefaults}
-                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              >
-                <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
-                <span>Reset Defaults</span>
-              </button>
-
-              <div className="flex items-center gap-3">
-                {isModal && (
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                  >
-                    Cancel
-                  </button>
-                )}
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-gradient-to-r from-[#5B32EA] to-[#7448FF] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+                  className="rounded-xl bg-gradient-to-r from-[#5B32EA] to-[#7448FF] px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
                 >
-                  {saving ? "Saving..." : "Save Changes"}
+                  {saving ? "Saving…" : "Save changes"}
                 </button>
               </div>
             </div>
           )}
         </form>
-      </div>
+      </main>
+
+      {/* Toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`pointer-events-none absolute bottom-20 left-1/2 z-10 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold shadow-lg ring-1 ${
+            toast.type === "success"
+              ? "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-200 dark:ring-emerald-800"
+              : "bg-rose-50 text-rose-800 ring-rose-200 dark:bg-rose-950 dark:text-rose-200 dark:ring-rose-800"
+          }`}
+        >
+          {toast.type === "success" ? (
+            <CheckCircleIcon className="h-4 w-4 shrink-0" />
+          ) : (
+            <ExclamationCircleIcon className="h-4 w-4 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
     </div>
   );
 
@@ -1042,12 +1541,9 @@ export default function SettingsPanel({ isModal = false, onClose }) {
     return (
       <div
         onClick={onClose}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-0 backdrop-blur-sm sm:p-4"
       >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="max-h-[90vh] w-full max-w-2xl overflow-y-auto"
-        >
+        <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl">
           {content}
         </div>
       </div>
@@ -1055,4 +1551,35 @@ export default function SettingsPanel({ isModal = false, onClose }) {
   }
 
   return <div className="px-3 py-6 sm:px-6">{content}</div>;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+function Avatar({ name = "", size = "md" }) {
+  const letter = (name || "?").trim().charAt(0).toUpperCase() || "?";
+  const dims = size === "lg" ? "h-11 w-11 text-base" : "h-9 w-9 text-sm";
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex ${dims} shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#6D4AFF] to-[#4F26E2] font-bold text-white`}
+    >
+      {letter}
+    </span>
+  );
+}
+
+function ActionCard({ title, description, action }) {
+  return (
+    <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-bold text-slate-900 dark:text-white">{title}</p>
+        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          {description}
+        </p>
+      </div>
+      {action}
+    </Card>
+  );
 }
