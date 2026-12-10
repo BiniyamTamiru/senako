@@ -691,32 +691,50 @@ function MessagesContent() {
         ? "Sent an image"
         : `Sent a file: ${attachmentData?.name || "File"}`);
 
-    await setDoc(
-      convRef,
-      {
-        participants: [currentUser.uid, recipientId],
-        participantMeta: {
-          [currentUser.uid]: { username: myName, profileImg: myAvatar },
-          [recipientId]: {
-            username: recipientName || "User",
-            profileImg: recipientAvatar || "/image/logo.png",
-          },
-        },
-        lastMessage: previewText,
-        lastSenderId: currentUser.uid,
-        unreadBy: [recipientId],
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    // Keep the two participants in a consistent order.
+    const participants = [currentUser.uid, recipientId].sort();
 
-    await addDoc(collection(db, "conversations", convId, "messages"), {
-      senderId: currentUser.uid,
-      text: trimmed,
-      ...(storyContext ? { storyContext } : {}),
-      ...(attachmentData ? { attachment: attachmentData } : {}),
-      timestamp: serverTimestamp(),
-    });
+    try {
+      // Create the conversation or update its metadata.
+      await setDoc(
+        convRef,
+        {
+          participants,
+          participantMeta: {
+            [currentUser.uid]: { username: myName, profileImg: myAvatar },
+            [recipientId]: {
+              username: recipientName || "User",
+              profileImg: recipientAvatar || "/image/logo.png",
+            },
+          },
+          lastMessage: previewText,
+          lastSenderId: currentUser.uid,
+          unreadBy: [recipientId],
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      // Create the message in the conversation's messages subcollection.
+      await addDoc(collection(db, "conversations", convId, "messages"), {
+        senderId: currentUser.uid,
+        text: trimmed,
+        ...(storyContext ? { storyContext } : {}),
+        ...(attachmentData ? { attachment: attachmentData } : {}),
+        timestamp: serverTimestamp(),
+      });
+
+      console.log("Message sent successfully.");
+    } catch (error) {
+      console.error("Conversation/message error:", {
+        code: error.code,
+        message: error.message,
+        conversationId: convId,
+        senderId: currentUser.uid,
+        recipientId,
+      });
+      throw error;
+    }
   }
 
   async function handleSendMessage(e) {
