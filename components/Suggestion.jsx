@@ -16,12 +16,8 @@ import {
 import { auth, db } from "@/firebase";
 import { useTheme } from "@/components/ThemeProvider";
 
-const FALLBACK_AVATAR = "/default-profile.png";
+const FALLBACK_AVATAR = "/image/logo.png";
 const PREVIEW_COUNT = 6;
-
-/* -------------------------------------------------------------------------- */
-/*  Theme tokens                                                              */
-/* -------------------------------------------------------------------------- */
 
 const PALETTE = {
   light: {
@@ -71,10 +67,6 @@ function useTokens() {
   return PALETTE[resolvedTheme === "dark" ? "dark" : "light"];
 }
 
-/* -------------------------------------------------------------------------- */
-/*  Small presentational pieces                                               */
-/* -------------------------------------------------------------------------- */
-
 function Avatar({ src, alt, size = "md", highlighted = false }) {
   const c = useTokens();
   const sizes = { md: "h-11 w-11", lg: "h-16 w-16" };
@@ -90,8 +82,12 @@ function Avatar({ src, alt, size = "md", highlighted = false }) {
       <img
         src={src || FALLBACK_AVATAR}
         alt={alt}
+        referrerPolicy="no-referrer"
         onError={(e) => {
-          e.currentTarget.src = FALLBACK_AVATAR;
+          if (!e.currentTarget.dataset.fallbackApplied) {
+            e.currentTarget.dataset.fallbackApplied = "1";
+            e.currentTarget.src = FALLBACK_AVATAR;
+          }
         }}
         className={`${sizes[size]} rounded-full border-2 object-cover ${c.avatarBorder}`}
       />
@@ -183,10 +179,6 @@ function Skeleton({ className = "" }) {
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/*  Main component                                                            */
-/* -------------------------------------------------------------------------- */
-
 export default function Suggestion({ variant = "auto" }) {
   const router = useRouter();
   const c = useTokens();
@@ -212,7 +204,6 @@ export default function Suggestion({ variant = "auto" }) {
 
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  /* ------------------------------ Auth ------------------------------ */
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
@@ -221,7 +212,6 @@ export default function Suggestion({ variant = "auto" }) {
     return () => unsubscribe();
   }, []);
 
-  /* ------------------------------ Users ----------------------------- */
   useEffect(() => {
     if (!authReady) return;
 
@@ -229,30 +219,35 @@ export default function Suggestion({ variant = "auto" }) {
     const unsubscribe = onSnapshot(
       collection(db, "users"),
       (snapshot) => {
-        const list = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data();
-          const uid = data.uid || docSnap.id;
+        const list = snapshot.docs
+          .filter((docSnap) => {
+            const data = docSnap.data();
+            return Boolean(data.username || data.name || data.email);
+          })
+          .map((docSnap) => {
+            const data = docSnap.data();
+            const uid = data.uid || docSnap.id;
 
-          return {
-            id: uid,
-            username:
-              data.username ||
-              data.name ||
-              data.email?.split("@")[0] ||
-              "user",
-            subtitle:
-              data.bio ||
-              data.jobTitle ||
-              (data.email ? data.email : "YouthConnect member"),
-            profileImg:
-              data.profileImage ||
-              data.photoURL ||
-              data.image ||
-              FALLBACK_AVATAR,
-            allowFollowerNotifs:
-              data.settings?.notifications?.newFollowers !== false,
-          };
-        });
+            return {
+              id: uid,
+              username:
+                data.username ||
+                data.name ||
+                data.email?.split("@")[0] ||
+                "user",
+              subtitle:
+                data.bio ||
+                data.jobTitle ||
+                (data.email ? data.email : "Senako member"),
+              profileImg:
+                data.profileImage ||
+                data.photoURL ||
+                data.image ||
+                FALLBACK_AVATAR,
+              allowFollowerNotifs:
+                data.settings?.notifications?.newFollowers !== false,
+            };
+          });
 
         setUsers(list);
         setLoadingUsers(false);
@@ -266,7 +261,6 @@ export default function Suggestion({ variant = "auto" }) {
     return () => unsubscribe();
   }, [authReady]);
 
-  /* ------------------- Following / followers listeners -------------- */
   useEffect(() => {
     if (!currentUser?.uid) {
       setFollowingIds(new Set());
@@ -295,7 +289,6 @@ export default function Suggestion({ variant = "auto" }) {
     };
   }, [currentUser?.uid]);
 
-  /* ------------------------------ Actions --------------------------- */
   async function handleToggleFollow(targetUser) {
     if (!currentUser?.uid) {
       showToast("Sign in to follow people.");
@@ -390,7 +383,6 @@ export default function Suggestion({ variant = "auto" }) {
     setDismissedIds((prev) => new Set(prev).add(userId));
   };
 
-  /* ------------------------------ Derived --------------------------- */
   const suggestedUsers = useMemo(() => {
     return users
       .filter((u) => u.id !== currentUser?.uid && !dismissedIds.has(u.id))
@@ -419,7 +411,6 @@ export default function Suggestion({ variant = "auto" }) {
 
   return (
     <section className="relative w-full" aria-label="Suggested people">
-      {/* Toast */}
       {toastMsg && (
         <div
           role="status"
@@ -429,7 +420,6 @@ export default function Suggestion({ variant = "auto" }) {
         </div>
       )}
 
-      {/* ------------------------- Mobile carousel ------------------------- */}
       {(variant === "auto" || variant === "mobile") && (
         <div className={`my-4 rounded-3xl p-4 md:hidden ${c.card}`}>
           <div className="mb-3 flex items-center justify-between gap-3">
@@ -530,7 +520,6 @@ export default function Suggestion({ variant = "auto" }) {
         </div>
       )}
 
-      {/* ------------------------- Desktop sidebar ------------------------- */}
       {(variant === "auto" || variant === "desktop") && (
         <div className={`mt-4 hidden rounded-2xl p-4 md:block ${c.card}`}>
           <div className="mb-2 flex items-center justify-between">

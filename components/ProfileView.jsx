@@ -41,6 +41,34 @@ import OnlineIndicator from "@/components/OnlineIndicator";
 const focusRing =
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B32EA] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-900";
 
+function buildRecoveredProfile(user, fallbackAvatar = "/image/logo.png") {
+  const rawHandle = (
+    user.displayName ||
+    user.email?.split("@")[0] ||
+    "user"
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+
+  const username = rawHandle || "user";
+  const displayName =
+    user.displayName || user.email?.split("@")[0] || "Senako Member";
+
+  return {
+    uid: user.uid,
+    email: user.email || "",
+    username,
+    usernameLower: username.toLowerCase(),
+    name: displayName,
+    bio: "",
+    website: "",
+    profileImage: user.photoURL || fallbackAvatar,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 function compressImage(file, maxWidth = 1200, maxBytes = 300 * 1024) {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -169,20 +197,23 @@ export default function ProfileView({ targetUserId = null }) {
 
     const unsubProfile = onSnapshot(
       doc(db, "users", resolvedUid),
-      (snap) => {
+      async (snap) => {
         if (snap.exists()) {
           setProfile(snap.data());
         } else if (currentUser && currentUser.uid === resolvedUid) {
-          setProfile({
-            username:
-              currentUser.displayName ||
-              currentUser.email?.split("@")[0] ||
-              "user",
-            name: currentUser.displayName || "",
-            bio: "",
-            website: "",
-            profileImage: currentUser.photoURL || "/image/logo.png",
-          });
+          const recovered = buildRecoveredProfile(
+            currentUser,
+            "/image/logo.png"
+          );
+          setProfile(recovered);
+
+          try {
+            await setDoc(doc(db, "users", resolvedUid), recovered, {
+              merge: true,
+            });
+          } catch (writeErr) {
+            console.error("Failed to recreate deleted user profile:", writeErr);
+          }
         } else {
           setProfile(null);
         }
@@ -329,11 +360,16 @@ export default function ProfileView({ targetUserId = null }) {
           deleteDoc(theirFollowersDoc),
         ]);
       } else {
-        const targetName = profile?.username || profile?.name || "user";
+        const targetName =
+          profile?.username ||
+          profile?.name ||
+          userPosts[0]?.username ||
+          "user";
         const targetAvatar =
           profile?.profileImage ||
           profile?.photoURL ||
           profile?.image ||
+          userPosts[0]?.profileImg ||
           "/image/logo.png";
 
         const myProfileSnap = await getDoc(doc(db, "users", currentUser.uid));
@@ -480,11 +516,21 @@ export default function ProfileView({ targetUserId = null }) {
     [userPosts]
   );
 
+  const postFallbackName =
+    userPosts[0]?.username || userPosts[0]?.authorName || "";
+  const postFallbackAvatar = userPosts[0]?.profileImg || "";
+
+  const cleanPostHandle = postFallbackName
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+
   const displayAvatar =
     profile?.profileImage ||
     profile?.photoURL ||
     profile?.image ||
     (isOwnProfile ? currentUser?.photoURL : null) ||
+    postFallbackAvatar ||
     "/image/logo.png";
 
   const displayName =
@@ -492,11 +538,13 @@ export default function ProfileView({ targetUserId = null }) {
     profile?.username ||
     (isOwnProfile ? currentUser?.displayName : null) ||
     profile?.email?.split("@")[0] ||
+    postFallbackName ||
     "Senako Member";
 
   const handleName =
     profile?.username ||
     (isOwnProfile ? currentUser?.email?.split("@")[0] : null) ||
+    cleanPostHandle ||
     "member";
 
   const coverUrl = profile?.coverImage || "";
@@ -572,7 +620,7 @@ export default function ProfileView({ targetUserId = null }) {
     );
   }
 
-  if (!profile && !isOwnProfile) {
+  if (!profile && !isOwnProfile && userPosts.length === 0 && !loadingPosts) {
     return (
       <div className="mx-auto w-full max-w-3xl pb-24">
         {topBar(false)}
@@ -942,9 +990,8 @@ export default function ProfileView({ targetUserId = null }) {
 
       {editOpen && isOwnProfile && (
         <EditProfileModal
-          open={editOpen}
+          isOpen={editOpen}
           onClose={() => setEditOpen(false)}
-          currentUser={currentUser}
           profile={profile}
         />
       )}

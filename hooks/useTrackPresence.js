@@ -10,63 +10,92 @@ export function useTrackPresence(user) {
     if (!user?.uid) return;
 
     const uid = user.uid;
+    let cancelled = false;
+    let lastFirestoreOnline = null;
+
     const rtdbStatusRef = ref(rtdb, `/status/${uid}`);
     const connectedRef = ref(rtdb, ".info/connected");
     const firestoreUserRef = doc(db, "users", uid);
 
-    const offlinePayload = { state: "offline", lastChanged: serverTimestamp() };
-    const onlinePayload = { state: "online", lastChanged: serverTimestamp() };
+    async function syncFirestoreOnline(isOnline) {
+      if (cancelled || lastFirestoreOnline === isOnline) return;
+      lastFirestoreOnline = isOnline;
+      await setDoc(
+        firestoreUserRef,
+        { isOnline, lastSeen: fsServerTimestamp() },
+        { merge: true }
+      );
+    }
 
     const unsubscribeConnected = onValue(
       connectedRef,
       async (snap) => {
-        console.log("[presence] .info/connected =", snap.val());
-
-        if (snap.val() === false) return;
+        if (cancelled) return;
+        const connected = snap.val() === true;
+        console.log("[presence] .info/connected =", connected);
+        if (!connected) return;
 
         try {
-          await onDisconnect(rtdbStatusRef).set(offlinePayload);
-          await set(rtdbStatusRef, onlinePayload);
+          await onDisconnect(rtdbStatusRef).set({
+            state: "offline",
+            lastChanged: serverTimestamp(),
+          });
+          if (cancelled) return;
+
+          await set(rtdbStatusRef, {
+            state: "online",
+            lastChanged: serverTimestamp(),
+          });
           console.log("[presence] marked online:", uid);
-          await setDoc(
-            firestoreUserRef,
-            { isOnline: true, lastSeen: fsServerTimestamp() },
-            { merge: true }
-          );
+
+          await syncFirestoreOnline(true);
         } catch (err) {
-          console.error("Online presence sync error:", err);
+          if (!cancelled) {
+            console.error("Online presence sync error:", err);
+          }
         }
       },
-      (err) => console.error("Connection listener error:", err)
+      (err) => {
+        if (!cancelled) {
+          console.error("Connection listener error:", err);
+        }
+      }
     );
 
     async function handleVisibilityChange() {
-      if (!auth.currentUser) return;
-      const hidden = document.visibilityState === "hidden";
+      if (cancelled || !auth.currentUser || auth.currentUser.uid !== uid) return;
+
+      const isOnline = document.visibilityState === "visible";
       try {
         await set(rtdbStatusRef, {
-          state: hidden ? "offline" : "online",
+          state: isOnline ? "online" : "offline",
           lastChanged: serverTimestamp(),
         });
-        await setDoc(
-          firestoreUserRef,
-          { isOnline: !hidden, lastSeen: fsServerTimestamp() },
-          { merge: true }
-        );
+        await syncFirestoreOnline(isOnline);
       } catch (err) {
-        console.error("Visibility presence update error:", err);
+        if (!cancelled) {
+          console.error("Visibility presence update error:", err);
+        }
       }
     }
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
+      cancelled = true;
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       unsubscribeConnected();
+
       set(rtdbStatusRef, {
         state: "offline",
         lastChanged: serverTimestamp(),
       }).catch(() => {});
+
+      setDoc(
+        firestoreUserRef,
+        { isOnline: false, lastSeen: fsServerTimestamp() },
+        { merge: true }
+      ).catch(() => {});
     };
   }, [user?.uid]);
 }

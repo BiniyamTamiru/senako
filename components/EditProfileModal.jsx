@@ -15,6 +15,8 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "@/firebase";
 
+const DEFAULT_AVATAR = "/image/logo.png";
+
 async function parseResponseSafely(response) {
   const rawText = await response.text();
   try {
@@ -32,7 +34,7 @@ export default function EditProfileModal({ isOpen, onClose, profile }) {
   const [name, setName] = useState("");
   const [bio, setBio] = useState("");
   const [website, setWebsite] = useState("");
-  const [profileImage, setProfileImage] = useState("/image/logo.png");
+  const [profileImage, setProfileImage] = useState(DEFAULT_AVATAR);
   const [imageFile, setImageFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [saving, setSaving] = useState(false);
@@ -43,7 +45,7 @@ export default function EditProfileModal({ isOpen, onClose, profile }) {
 
     const currentUser = auth.currentUser;
     const initialAvatar =
-      profile?.profileImage || currentUser?.photoURL || "/image/logo.png";
+      profile?.profileImage || currentUser?.photoURL || DEFAULT_AVATAR;
 
     setUsername(
       profile?.username ||
@@ -110,7 +112,7 @@ export default function EditProfileModal({ isOpen, onClose, profile }) {
     formData.append("bio", profileData.bio);
     formData.append("website", profileData.website);
 
-     const response = await fetch("/api/profile", {
+    const response = await fetch("/api/profile", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,
@@ -144,7 +146,7 @@ export default function EditProfileModal({ isOpen, onClose, profile }) {
       name: name.trim(),
       bio: bio.trim(),
       website: website.trim(),
-      currentImage: profileImage || "/image/logo.png",
+      currentImage: profileImage || DEFAULT_AVATAR,
     };
 
     setSaving(true);
@@ -170,7 +172,9 @@ export default function EditProfileModal({ isOpen, onClose, profile }) {
         doc(db, "users", currentUser.uid),
         {
           uid: currentUser.uid,
+          email: currentUser.email || "",
           username: cleanUsername,
+          usernameLower: cleanUsername.toLowerCase(),
           name: profileData.name,
           bio: profileData.bio,
           website: profileData.website,
@@ -254,7 +258,7 @@ export default function EditProfileModal({ isOpen, onClose, profile }) {
           <div className="flex flex-col items-center gap-2">
             <label className="group relative cursor-pointer">
               <img
-                src={previewUrl || "/image/logo.png"}
+                src={previewUrl || DEFAULT_AVATAR}
                 alt="Profile preview"
                 referrerPolicy="no-referrer"
                 className="h-24 w-24 rounded-full border-2 border-indigo-100 object-cover transition group-hover:brightness-90 dark:border-slate-700"
