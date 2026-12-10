@@ -4,8 +4,12 @@ import { getFirestore, initializeFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getDatabase, forceLongPolling } from "firebase/database";
 
+/**
+ * @param {unknown} raw
+ * @returns {string | undefined}
+ */
 function cleanDatabaseURL(raw) {
-  const value = (raw || "").trim().replace(/^["']|["']$/g, "");
+  const value = (typeof raw === "string" ? raw : "").trim().replace(/^["']|["']$/g, "");
   if (!value) return undefined;
   try {
     return new URL(value).origin; // keeps https://host only
@@ -29,11 +33,16 @@ const firebaseConfig = {
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-let db;
+/** @type {import("firebase/firestore").Firestore | null} */
+let db = null;
 try {
   db = initializeFirestore(app, { experimentalForceLongPolling: true });
 } catch {
-  db = getFirestore(app);
+  try {
+    db = getFirestore(app);
+  } catch {
+    db = null;
+  }
 }
 
 forceLongPolling(); // must run before getDatabase()
