@@ -4,9 +4,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   onSnapshot,
   orderBy,
   query,
@@ -28,6 +30,7 @@ import {
   Squares2X2Icon,
   TrashIcon,
   UserPlusIcon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { auth, db } from "@/firebase";
 import { useModalStore } from "../store/modalStore";
@@ -38,9 +41,6 @@ import OnlineIndicator from "@/components/OnlineIndicator";
 const focusRing =
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B32EA] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-900";
 
-// Resize + compress an image in the browser and return a JPEG data URL.
-// Keeps the cover small enough to store directly in the user document
-// (Firestore documents are limited to 1 MB).
 function compressImage(file, maxWidth = 1200, maxBytes = 300 * 1024) {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -149,21 +149,18 @@ export default function ProfileView({ targetUserId = null }) {
     currentUser?.uid && resolvedUid && currentUser.uid === resolvedUid
   );
 
-  // Redirect to sign-in if viewing /profile while signed out
   useEffect(() => {
     if (authReady && !targetUserId && !currentUser) {
       router.replace("/auth/signin");
     }
   }, [authReady, targetUserId, currentUser, router]);
 
-  // If visiting /profile/[myOwnUid], redirect cleanly to /profile
   useEffect(() => {
     if (currentUser?.uid && targetUserId && currentUser.uid === targetUserId) {
       router.replace("/profile");
     }
   }, [currentUser?.uid, targetUserId, router]);
 
-  // Subscribe to profile document, followers, following, and user's posts
   useEffect(() => {
     if (!resolvedUid) return;
 
@@ -207,7 +204,6 @@ export default function ProfileView({ targetUserId = null }) {
       (snap) => setFollowingCount(snap.size)
     );
 
-    // No composite index needed: sort client-side by timestamp
     const postsQuery = query(
       collection(db, "posts"),
       where("userId", "==", resolvedUid)
@@ -240,7 +236,6 @@ export default function ProfileView({ targetUserId = null }) {
     };
   }, [resolvedUid, currentUser]);
 
-  // Follow relationship listeners when viewing another user's profile
   useEffect(() => {
     if (!currentUser?.uid || !resolvedUid || currentUser.uid === resolvedUid) {
       setIsFollowing(false);
@@ -264,7 +259,6 @@ export default function ProfileView({ targetUserId = null }) {
     };
   }, [currentUser?.uid, resolvedUid]);
 
-  // Saved posts listener (own profile only when Saved tab is selected)
   useEffect(() => {
     if (!isOwnProfile || !currentUser?.uid || activeTab !== "saved") {
       setSavedPosts([]);
@@ -341,11 +335,22 @@ export default function ProfileView({ targetUserId = null }) {
           profile?.photoURL ||
           profile?.image ||
           "/image/logo.png";
+
+        const myProfileSnap = await getDoc(doc(db, "users", currentUser.uid));
+        const myProfile = myProfileSnap.exists() ? myProfileSnap.data() : {};
+
         const myName =
+          myProfile.username ||
+          myProfile.name ||
           currentUser.displayName ||
           currentUser.email?.split("@")[0] ||
           "Anonymous";
-        const myAvatar = currentUser.photoURL || "/image/logo.png";
+        const myAvatar =
+          myProfile.profileImage ||
+          myProfile.photoURL ||
+          myProfile.image ||
+          currentUser.photoURL ||
+          "/image/logo.png";
 
         await Promise.all([
           setDoc(myFollowingDoc, {
@@ -361,6 +366,21 @@ export default function ProfileView({ targetUserId = null }) {
             followedAt: serverTimestamp(),
           }),
         ]);
+
+        const allowFollowerNotifs =
+          profile?.settings?.notifications?.newFollowers !== false;
+
+        if (allowFollowerNotifs) {
+          await addDoc(collection(db, "users", resolvedUid, "notifications"), {
+            type: followsMe ? "mutual_follow" : "new_follower",
+            actorId: currentUser.uid,
+            actorName: myName,
+            actorAvatar: myAvatar,
+            targetUserId: currentUser.uid,
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        }
       }
     } catch (error) {
       console.error("Follow toggle error:", error);
@@ -370,7 +390,6 @@ export default function ProfileView({ targetUserId = null }) {
     }
   }
 
-  // Opens the same create-story modal the header's Create button uses
   function handleOpenCreate() {
     if (!currentUser) {
       router.push("/auth/signin");
@@ -386,7 +405,7 @@ export default function ProfileView({ targetUserId = null }) {
 
   async function handleCoverChange(e) {
     const file = e.target.files?.[0];
-    e.target.value = ""; // allow re-picking the same file
+    e.target.value = "";
     if (!file || !currentUser?.uid) return;
 
     if (!file.type.startsWith("image/")) {
@@ -433,8 +452,6 @@ export default function ProfileView({ targetUserId = null }) {
     }
   }
 
-  // Go back to where the person came from; fall back to the home feed
-  // when the profile was opened directly (no history to return to).
   function handleBack() {
     if (typeof window !== "undefined" && window.history.length > 1) {
       router.back();
@@ -443,8 +460,6 @@ export default function ProfileView({ targetUserId = null }) {
     }
   }
 
-  // replace (not push) so tab changes don't fill the history stack
-  // and Back always leaves the profile instead of flipping tabs.
   function switchTab(tab) {
     const base = pathname || "/profile";
     router.replace(tab === "saved" ? `${base}?tab=saved` : base, {
@@ -497,7 +512,6 @@ export default function ProfileView({ targetUserId = null }) {
   const displayedPosts =
     isOwnProfile && activeTab === "saved" ? savedPosts : userPosts;
 
-  // Sticky top bar: always has a Back button, own or someone else's profile
   const topBar = (showIdentity) => (
     <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-slate-200/70 bg-white/80 px-3 py-2.5 backdrop-blur-xl dark:border-slate-800 dark:bg-slate-950/80">
       <button
@@ -595,7 +609,6 @@ export default function ProfileView({ targetUserId = null }) {
       {topBar(true)}
 
       <section className="overflow-hidden bg-white transition-colors sm:mt-3 sm:rounded-3xl sm:border sm:border-indigo-950/10 sm:shadow-xs dark:bg-slate-900 dark:sm:border-slate-800">
-        {/* Cover */}
         <div className="relative h-40 w-full bg-[radial-gradient(120%_140%_at_0%_0%,#8A6BFF_0%,#5B32EA_45%,#2B1480_100%)] sm:h-52">
           {coverUrl && (
             <img
@@ -656,7 +669,6 @@ export default function ProfileView({ targetUserId = null }) {
         </div>
 
         <div className="px-5 pb-2 sm:px-7">
-          {/* Avatar row with actions */}
           <div className="flex items-end justify-between gap-3">
             <div className="relative -mt-12 shrink-0 sm:-mt-14">
               <button
@@ -736,7 +748,6 @@ export default function ProfileView({ targetUserId = null }) {
             )}
           </div>
 
-          {/* Name */}
           <div className="mt-3">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-extrabold tracking-tight text-indigo-950 dark:text-white">
@@ -758,7 +769,6 @@ export default function ProfileView({ targetUserId = null }) {
             />
           </div>
 
-          {/* Bio & website */}
           {profile?.bio ? (
             <p className="mt-3 max-w-prose whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-slate-300">
               {profile.bio}
@@ -767,7 +777,7 @@ export default function ProfileView({ targetUserId = null }) {
             <button
               type="button"
               onClick={() => setEditOpen(true)}
-              className={`mt-3 text-sm font-semibold text-[#5B32EA] hover:underline dark:text-violet-400 ${focusRing} rounded`}
+              className={`mt-3 rounded text-sm font-semibold text-[#5B32EA] hover:underline dark:text-violet-400 ${focusRing}`}
             >
               Add a bio so people know who you are
             </button>
@@ -789,7 +799,6 @@ export default function ProfileView({ targetUserId = null }) {
             </a>
           )}
 
-          {/* Stats */}
           <div className="mt-5 flex divide-x divide-slate-100 rounded-2xl bg-slate-50 dark:divide-slate-700/60 dark:bg-slate-800/60">
             <Stat value={userPosts.length} label="Stories" />
             <Stat value={totalRelates} label="Relates" />
@@ -798,7 +807,6 @@ export default function ProfileView({ targetUserId = null }) {
           </div>
         </div>
 
-        {/* Tabs */}
         <div
           role="tablist"
           aria-label="Profile sections"
@@ -836,7 +844,6 @@ export default function ProfileView({ targetUserId = null }) {
         </div>
       </section>
 
-      {/* Feed */}
       <div className="mt-4 space-y-4 px-3 sm:px-0">
         {isOwnProfile && activeTab === "posts" && (
           <button
@@ -906,34 +913,38 @@ export default function ProfileView({ targetUserId = null }) {
         )}
       </div>
 
-      {/* Full avatar preview */}
       {avatarModalOpen && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${displayName}'s profile picture`}
           onClick={() => setAvatarModalOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex flex-col items-center gap-3"
+            className="relative max-w-md overflow-hidden rounded-3xl bg-white p-3 shadow-2xl dark:bg-slate-900"
           >
+            <button
+              type="button"
+              aria-label="Close avatar preview"
+              onClick={() => setAvatarModalOpen(false)}
+              className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/80"
+            >
+              <XMarkIcon className="h-5 w-5" />
+            </button>
             <img
               src={displayAvatar}
               alt={displayName}
               referrerPolicy="no-referrer"
-              className="h-64 w-64 rounded-full border-4 border-white/20 object-cover shadow-2xl sm:h-72 sm:w-72"
+              className="max-h-[75vh] w-full rounded-2xl object-contain"
             />
-            <p className="text-sm font-semibold text-white">{displayName}</p>
           </div>
         </div>
       )}
 
-      {isOwnProfile && (
+      {editOpen && isOwnProfile && (
         <EditProfileModal
-          isOpen={editOpen}
+          open={editOpen}
           onClose={() => setEditOpen(false)}
+          currentUser={currentUser}
           profile={profile}
         />
       )}

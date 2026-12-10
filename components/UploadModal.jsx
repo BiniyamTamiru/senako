@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Modal from "react-modal";
 import { onAuthStateChanged } from "firebase/auth";
 import {
@@ -21,13 +21,18 @@ import {
   XMarkIcon,
   PhotoIcon,
   MapPinIcon,
-  FaceSmileIcon,
-  SparklesIcon,
   GlobeAmericasIcon,
   UsersIcon,
-  TrashIcon,
   ChatBubbleBottomCenterTextIcon,
+  ArrowPathIcon,
+  ArrowUpTrayIcon,
+  CheckCircleIcon,
+  ExclamationCircleIcon,
 } from "@heroicons/react/24/outline";
+
+const MAX_CAPTION = 2200;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 const EXPERIENCE_CATEGORIES = [
   "Milestone",
@@ -38,17 +43,26 @@ const EXPERIENCE_CATEGORIES = [
 ];
 
 const FEELING_OPTIONS = [
-  "Grateful",
-  "Inspired",
-  "Peaceful",
-  "Excited",
-  "Reflective",
+  { label: "Grateful", emoji: "🙏" },
+  { label: "Inspired", emoji: "✨" },
+  { label: "Peaceful", emoji: "😌" },
+  { label: "Excited", emoji: "🎉" },
+  { label: "Reflective", emoji: "💭" },
 ];
 
-const STORY_PROMPTS = [
-  "A small moment today that made me smile...",
-  "Something I learned recently on my journey...",
-  "A place or memory I want to hold onto...",
+const AUDIENCES = [
+  {
+    value: "public",
+    label: "Everyone",
+    hint: "Anyone can see this",
+    Icon: GlobeAmericasIcon,
+  },
+  {
+    value: "friends",
+    label: "Mutual friends",
+    hint: "Only people you follow back",
+    Icon: UsersIcon,
+  },
 ];
 
 export default function UploadModal() {
@@ -56,10 +70,16 @@ export default function UploadModal() {
   const closeModal = useModalStore((state) => state.closeModal);
 
   const filePickerRef = useRef(null);
+  const previewRef = useRef(null);
 
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
+
   const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
   const [postMode, setPostMode] = useState("media"); // "media" | "text"
   const [selectedFile, setSelectedFile] = useState(null);
@@ -69,6 +89,8 @@ export default function UploadModal() {
   const [feeling, setFeeling] = useState("");
   const [location, setLocation] = useState("");
   const [audience, setAudience] = useState("public");
+
+  /* ------------------------------ auth + profile ----------------------------- */
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -84,91 +106,142 @@ export default function UploadModal() {
     }
 
     const unsub = onSnapshot(doc(db, "users", currentUser.uid), (snap) => {
-      if (snap.exists()) {
-        setUserProfile(snap.data());
-      } else {
-        setUserProfile(null);
-      }
+      setUserProfile(snap.exists() ? snap.data() : null);
     });
 
     return () => unsub();
   }, [currentUser?.uid]);
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
+  // Keep a ref to the latest preview URL so we can free it on unmount
+  useEffect(() => {
+    previewRef.current = preview;
+  }, [preview]);
+
+  useEffect(() => {
+    return () => {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    };
+  }, []);
+
+  /* --------------------------------- helpers -------------------------------- */
+
+  const trimmedCaption = caption.trim();
+  const isDirty = Boolean(
+    selectedFile || trimmedCaption || feeling || location.trim()
+  );
+
+  const canSubmit =
+    !loading &&
+    !success &&
+    (postMode === "text"
+      ? trimmedCaption.length > 0
+      : Boolean(selectedFile || trimmedCaption.length > 0));
+
+  const applyFile = useCallback((file) => {
     if (!file) return;
 
-    const allowedTypes = [
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "image/gif",
-    ];
-
-    if (!allowedTypes.includes(file.type)) {
-      alert("Please select a JPG, PNG, WEBP, or GIF image.");
-      e.target.value = "";
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      setError("That file type isn't supported. Use a JPG, PNG, WEBP or GIF.");
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      alert("Image size must be less than 5 MB.");
-      e.target.value = "";
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError("That image is over 5 MB. Choose a smaller one.");
       return;
     }
 
-    if (preview) {
-      URL.revokeObjectURL(preview);
-    }
-
+    setError("");
     setPostMode("media");
     setSelectedFile(file);
-    setPreview(URL.createObjectURL(file));
+    setPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+  }, []);
+
+  const handleFileChange = (e) => {
+    applyFile(e.target.files?.[0]);
+    e.target.value = "";
   };
 
   const handleRemoveImage = (e) => {
     e?.stopPropagation();
-    if (preview) {
-      URL.revokeObjectURL(preview);
-    }
+    setPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setSelectedFile(null);
-    setPreview(null);
-    if (filePickerRef.current) {
-      filePickerRef.current.value = "";
-    }
+    if (filePickerRef.current) filePickerRef.current.value = "";
   };
 
   const handleSwitchMode = (nextMode) => {
-    if (loading) return;
+    if (loading || nextMode === postMode) return;
+    setError("");
     setPostMode(nextMode);
-    if (nextMode === "text" && selectedFile) {
-      handleRemoveImage();
+    if (nextMode === "text" && selectedFile) handleRemoveImage();
+  };
+
+  // Drag & drop
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    if (!loading) setDragging(true);
+  };
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    setDragging(false);
+  };
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setDragging(false);
+    if (loading) return;
+    applyFile(e.dataTransfer.files?.[0]);
+  };
+
+  // Paste an image straight from the clipboard
+  const handlePaste = (e) => {
+    const item = Array.from(e.clipboardData?.items || []).find((i) =>
+      i.type.startsWith("image/")
+    );
+    if (!item) return;
+    const file = item.getAsFile();
+    if (file) {
+      e.preventDefault();
+      applyFile(file);
     }
   };
 
   const resetForm = () => {
-    if (preview) {
-      URL.revokeObjectURL(preview);
-    }
-
+    setPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setPostMode("media");
     setSelectedFile(null);
-    setPreview(null);
     setCaption("");
     setCategory("Milestone");
     setFeeling("");
     setLocation("");
     setAudience("public");
-
-    if (filePickerRef.current) {
-      filePickerRef.current.value = "";
-    }
+    setError("");
+    setSuccess(false);
+    setConfirmDiscard(false);
+    setDragging(false);
+    if (filePickerRef.current) filePickerRef.current.value = "";
   };
 
-  const handleClose = () => {
-    if (loading) return;
+  const closeAndReset = () => {
     resetForm();
     closeModal();
+  };
+
+  // Asks before throwing away work
+  const handleRequestClose = () => {
+    if (loading) return;
+    if (isDirty && !success && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    closeAndReset();
   };
 
   async function resolveCreatedPost(result, uid) {
@@ -214,33 +287,30 @@ export default function UploadModal() {
     return { postId, postImage };
   }
 
-  const trimmedCaption = caption.trim();
-  const canSubmit =
-    !loading &&
-    (postMode === "text" ? trimmedCaption.length > 0 : Boolean(selectedFile || trimmedCaption.length > 0));
+  /* ---------------------------------- share --------------------------------- */
 
   const handleShare = async () => {
-    if (loading) return;
+    if (loading || success) return;
 
     if (!currentUser) {
-      alert("Please sign in to share a post.");
+      setError("Sign in to share a post.");
       return;
     }
 
     if (!selectedFile && !trimmedCaption) {
-      alert("Please write a reflection or select a photo to share.");
+      setError("Write something or add a photo to share.");
       return;
     }
 
     try {
       setLoading(true);
+      setError("");
+      setConfirmDiscard(false);
 
       const idToken = await currentUser.getIdToken();
 
       const formData = new FormData();
-      if (selectedFile) {
-        formData.append("image", selectedFile);
-      }
+      if (selectedFile) formData.append("image", selectedFile);
       formData.append("caption", trimmedCaption);
       formData.append("userId", currentUser.uid);
       formData.append("postType", selectedFile ? "photo" : "text");
@@ -251,9 +321,7 @@ export default function UploadModal() {
 
       const response = await fetch("/api/posts", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
+        headers: { Authorization: `Bearer ${idToken}` },
         body: formData,
       });
 
@@ -274,7 +342,7 @@ export default function UploadModal() {
       }
 
       if (!result.success) {
-        throw new Error("Post could not be saved.");
+        throw new Error("Your post couldn't be saved. Try again.");
       }
 
       const { postId, postImage } = await resolveCreatedPost(
@@ -282,48 +350,45 @@ export default function UploadModal() {
         currentUser.uid
       );
 
-      const authorName =
-        userProfile?.username ||
-        userProfile?.name ||
-        currentUser.displayName ||
-        currentUser.email?.split("@")[0] ||
-        "User";
-
-      const authorAvatar =
-        userProfile?.profileImage ||
-        userProfile?.photoURL ||
-        currentUser.photoURL ||
-        "/image/logo.png";
-
       if (postId) {
-        await notifyOnNewPost({
-          postId,
-          caption: trimmedCaption,
-          postImage,
-          author: {
-            uid: currentUser.uid,
-            username: authorName,
-            profileImg: authorAvatar,
-          },
-        });
+        try {
+          await notifyOnNewPost({
+            postId,
+            caption: trimmedCaption,
+            postImage,
+            author: {
+              uid: currentUser.uid,
+              username: authorName,
+              profileImg: authorAvatar,
+            },
+          });
+        } catch (notifyError) {
+          // The post is already live — don't tell the user it failed
+          console.error("Notification error:", notifyError);
+        }
       } else {
         console.warn("Could not determine created postId for notifications.");
       }
 
-      alert(
-        selectedFile
-          ? "Your life experience was shared successfully!"
-          : "Your text reflection was shared successfully!"
-      );
-      resetForm();
-      closeModal();
-    } catch (error) {
-      console.error("Error sharing post:", error);
-      alert(error.message || "Failed to share your post. Please try again.");
+      setSuccess(true);
+      setTimeout(closeAndReset, 1300);
+    } catch (err) {
+      console.error("Error sharing post:", err);
+      setError(err.message || "Couldn't share your post. Try again.");
     } finally {
       setLoading(false);
     }
   };
+
+  // Ctrl/Cmd + Enter to share
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSubmit) {
+      e.preventDefault();
+      handleShare();
+    }
+  };
+
+  /* --------------------------------- derived -------------------------------- */
 
   const authorName =
     userProfile?.username ||
@@ -338,318 +403,431 @@ export default function UploadModal() {
     currentUser?.photoURL ||
     "/image/logo.png";
 
+  const activeAudience = AUDIENCES.find((a) => a.value === audience);
+  const remaining = MAX_CAPTION - caption.length;
+
+  /* ----------------------------------- UI ----------------------------------- */
+
   return (
     <Modal
       isOpen={open}
-      onRequestClose={handleClose}
+      onRequestClose={handleRequestClose}
       ariaHideApp={false}
-      className="fixed left-1/2 top-1/2 max-h-[92vh] w-[95%] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl border border-indigo-950/10 bg-white text-slate-900 shadow-2xl outline-none transition-colors dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-      overlayClassName="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs"
+      bodyOpenClassName="overflow-hidden"
+      className="fixed inset-x-0 bottom-0 flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200/70 bg-white text-slate-900 shadow-2xl outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[90vh] sm:max-w-xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl"
+      overlayClassName="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm"
     >
-      {/* Header */}
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/95 px-6 py-4 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="flex items-center gap-3">
+      {/* ------------------------------- Header ------------------------------- */}
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+        <div className="flex min-w-0 items-center gap-3">
           <img
             src={authorAvatar}
-            alt={authorName}
+            alt=""
             referrerPolicy="no-referrer"
-            className="h-10 w-10 rounded-full object-cover ring-2 ring-violet-500/25"
+            className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-violet-500/20"
           />
-          <div>
-            <h2 className="text-lg font-extrabold text-[#1E1648] dark:text-white">
-              Share a Life Experience
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-extrabold text-[#1E1648] dark:text-white">
+              Share a life experience
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Posting as{" "}
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
-                @{authorName}
-              </span>
+            <p className="flex items-center gap-1 truncate text-xs text-slate-500 dark:text-slate-400">
+              <span className="truncate">@{authorName}</span>
+              {activeAudience && (
+                <>
+                  <span aria-hidden="true">•</span>
+                  <activeAudience.Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="shrink-0">{activeAudience.label}</span>
+                </>
+              )}
             </p>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={handleClose}
+          onClick={handleRequestClose}
           disabled={loading}
-          aria-label="Close modal"
-          className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800"
+          aria-label="Close"
+          className="shrink-0 rounded-full p-2 text-slate-500 transition hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800"
         >
-          <XMarkIcon className="h-6 w-6" />
+          <XMarkIcon className="h-5 w-5" />
         </button>
       </div>
 
-      {/* Modal Content */}
-      <div className="space-y-5 p-6">
-        {/* Post Format Switcher: Photo + Story vs Text Only */}
-        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5 dark:bg-slate-800/90">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => handleSwitchMode("media")}
-            className={`flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold transition ${
-              postMode === "media"
-                ? "bg-white text-[#5B32EA] shadow-2xs dark:bg-slate-900 dark:text-violet-300"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-            }`}
-          >
-            <PhotoIcon className="h-4 w-4" />
-            <span>Photo + Story</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => handleSwitchMode("text")}
-            className={`flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold transition ${
-              postMode === "text"
-                ? "bg-white text-[#5B32EA] shadow-2xs dark:bg-slate-900 dark:text-violet-300"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-            }`}
-          >
-            <ChatBubbleBottomCenterTextIcon className="h-4 w-4" />
-            <span>Text Only (No Photo)</span>
-          </button>
+      {/* ------------------------------ Success view ------------------------------ */}
+      {success ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-20 text-center">
+          <CheckCircleIcon className="h-16 w-16 text-emerald-500" />
+          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+            Shared
+          </h3>
+          <p className="max-w-xs text-sm text-slate-500 dark:text-slate-400">
+            {selectedFile
+              ? "Your photo experience is now on your profile."
+              : "Your reflection is now on your profile."}
+          </p>
         </div>
-
-        {/* Experience Chapter / Category Pills */}
-        <div>
-          <label className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            <SparklesIcon className="h-4 w-4 text-[#5B32EA] dark:text-violet-400" />
-            <span>Experience Theme</span>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            {EXPERIENCE_CATEGORIES.map((item) => {
-              const active = category === item;
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => setCategory(item)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                    active
-                      ? "bg-[#5B32EA] text-white shadow-xs"
-                      : "bg-slate-100 text-slate-700 hover:bg-violet-50 hover:text-[#5B32EA] dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                  }`}
-                >
-                  {item}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Hidden File Input */}
-        <input
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif"
-          ref={filePickerRef}
-          onChange={handleFileChange}
-          className="hidden"
-        />
-
-        {/* Upload Area (shown when in Photo + Story mode) */}
-        {postMode === "media" && (
+      ) : (
+        <>
+          {/* ------------------------------ Body ------------------------------ */}
           <div
-            onClick={() => !loading && filePickerRef.current?.click()}
-            className="group relative flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-indigo-300/80 bg-violet-50/40 p-5 transition hover:border-[#5B32EA] hover:bg-violet-50/70 dark:border-slate-700 dark:bg-slate-800/50 dark:hover:border-violet-500 dark:hover:bg-slate-800"
+            className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5"
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
           >
-            {preview ? (
-              <div className="relative w-full">
-                <div className="aspect-[4/3] max-h-64 w-full overflow-hidden rounded-xl bg-slate-950">
-                  <img
-                    src={preview}
-                    alt="Selected experience preview"
-                    className="h-full w-full object-cover object-center"
-                  />
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="truncate text-xs font-medium text-slate-500 dark:text-slate-400">
-                    {selectedFile?.name}
-                  </span>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        filePickerRef.current?.click();
-                      }}
-                      className="rounded-lg bg-[#5B32EA] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-700 disabled:opacity-50"
-                    >
-                      Change photo
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handleRemoveImage}
-                      aria-label="Remove selected image"
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/60 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
-                    >
-                      <TrashIcon className="h-3.5 w-3.5" />
-                      <span>Remove</span>
-                    </button>
-                  </div>
+            {/* Discard confirmation */}
+            {confirmDiscard && (
+              <div
+                role="alertdialog"
+                aria-label="Discard post"
+                className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/30 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+                  Discard this post? Your changes will be lost.
+                </p>
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDiscard(false)}
+                    className="rounded-lg bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700"
+                  >
+                    Keep editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeAndReset}
+                    className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-rose-700"
+                  >
+                    Discard
+                  </button>
                 </div>
               </div>
-            ) : (
-              <>
-                <div className="mb-3 rounded-full bg-violet-100 p-4 text-[#5B32EA] transition group-hover:scale-105 dark:bg-violet-950/80 dark:text-violet-300">
-                  <PhotoIcon className="h-8 w-8" />
+            )}
+
+            {/* Mode switcher */}
+            <div
+              role="tablist"
+              aria-label="Post type"
+              className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800"
+            >
+              {[
+                { value: "media", label: "Photo and text", Icon: PhotoIcon },
+                {
+                  value: "text",
+                  label: "Text only",
+                  Icon: ChatBubbleBottomCenterTextIcon,
+                },
+              ].map(({ value, label, Icon }) => {
+                const active = postMode === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    disabled={loading}
+                    onClick={() => handleSwitchMode(value)}
+                    className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+                      active
+                        ? "bg-white text-[#5B32EA] shadow-sm dark:bg-slate-900 dark:text-violet-300"
+                        : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Hidden file input */}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              ref={filePickerRef}
+              onChange={handleFileChange}
+              className="hidden"
+            />
+
+            {/* Photo area */}
+            {postMode === "media" &&
+              (preview ? (
+                <div className="group relative overflow-hidden rounded-2xl bg-slate-950">
+                  <img
+                    src={preview}
+                    alt="Selected photo preview"
+                    className="max-h-80 w-full object-contain"
+                  />
+
+                  <div className="absolute inset-x-0 top-0 flex items-start justify-between bg-gradient-to-b from-black/60 to-transparent p-3">
+                    <span className="max-w-[60%] truncate rounded-full bg-black/40 px-3 py-1 text-xs font-medium text-white backdrop-blur">
+                      {selectedFile?.name}
+                    </span>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => filePickerRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:bg-white disabled:opacity-50"
+                      >
+                        <ArrowPathIcon className="h-3.5 w-3.5" />
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={handleRemoveImage}
+                        aria-label="Remove photo"
+                        className="rounded-full bg-black/55 p-1.5 text-white transition hover:bg-rose-600 disabled:opacity-50"
+                      >
+                        <XMarkIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Upload a photo (optional)
-                </h3>
-                <p className="mt-1 text-center text-xs text-slate-500 dark:text-slate-400">
-                  JPG, PNG, WEBP, or GIF up to 5 MB — or switch to Text Only
-                  below
-                </p>
-
+              ) : (
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    filePickerRef.current?.click();
-                  }}
-                  className="mt-4 cursor-pointer rounded-xl bg-[#5B32EA] px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700 disabled:opacity-50"
+                  onClick={() => filePickerRef.current?.click()}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  className={`flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-9 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+                    dragging
+                      ? "border-[#5B32EA] bg-violet-50 dark:border-violet-400 dark:bg-violet-950/40"
+                      : "border-slate-300 bg-slate-50 hover:border-[#5B32EA] hover:bg-violet-50/60 dark:border-slate-700 dark:bg-slate-800/50 dark:hover:border-violet-500"
+                  }`}
                 >
-                  Select from computer
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-violet-100 text-[#5B32EA] dark:bg-violet-950 dark:text-violet-300">
+                    <ArrowUpTrayIcon className="h-6 w-6" />
+                  </span>
+                  <span className="text-sm font-bold text-slate-900 dark:text-white">
+                    {dragging ? "Drop to add" : "Add a photo"}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Drag one here, paste it, or tap to browse. JPG, PNG, WEBP or
+                    GIF up to 5 MB. Photos are optional.
+                  </span>
                 </button>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* Story Prompts */}
-        <div>
-          <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Need a spark? Try a prompt
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {STORY_PROMPTS.map((promptText) => (
-              <button
-                key={promptText}
-                type="button"
-                disabled={loading}
-                onClick={() =>
-                  setCaption((prev) =>
-                    prev ? `${prev}\n${promptText} ` : `${promptText} `
-                  )
-                }
-                className="rounded-xl border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-[#5B32EA] dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:border-violet-600 dark:hover:bg-slate-800"
-              >
-                + {promptText}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Caption with @mention autocomplete */}
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {postMode === "text" ? "Your Text Reflection" : "Your Reflection"}
-            </label>
-            <span className="text-[11px] text-slate-400">
-              {caption.length} / 2200
-            </span>
-          </div>
-
-          <MentionInput
-            multiline
-            rows={postMode === "text" ? 5 : 3}
-            value={caption}
-            onChange={(val) => setCaption(val.slice(0, 2200))}
-            placeholder={
-              postMode === "text"
-                ? "Share your thoughts, lesson, or life moment without needing a photo... Type @ to mention friends"
-                : "What happened, how did it feel, and what did it teach you? Type @ to mention friends..."
-            }
-            className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#5B32EA] focus:bg-white focus:ring-2 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-violet-500 dark:focus:ring-violet-950"
-          />
-        </div>
-
-        {/* Feeling, Location & Audience Metadata Row */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {/* Feeling */}
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800">
-            <FaceSmileIcon className="h-4 w-4 shrink-0 text-amber-500" />
-            <select
-              aria-label="Feeling"
-              value={feeling}
-              onChange={(e) => setFeeling(e.target.value)}
-              disabled={loading}
-              className="w-full bg-transparent text-xs font-medium text-slate-700 outline-none dark:text-slate-200"
-            >
-              <option value="" className="dark:bg-slate-900">
-                How are you feeling?
-              </option>
-              {FEELING_OPTIONS.map((f) => (
-                <option key={f} value={f} className="dark:bg-slate-900">
-                  Feeling {f}
-                </option>
               ))}
-            </select>
+
+            {/* Caption */}
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <label className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                  {postMode === "text" ? "Your reflection" : "Caption"}
+                </label>
+                <span
+                  className={`text-xs tabular-nums ${
+                    remaining < 100
+                      ? "font-semibold text-amber-600 dark:text-amber-400"
+                      : "text-slate-400"
+                  }`}
+                >
+                  {remaining < 100
+                    ? `${remaining} left`
+                    : `${caption.length} / ${MAX_CAPTION}`}
+                </span>
+              </div>
+
+              <MentionInput
+                multiline
+                rows={postMode === "text" ? 6 : 3}
+                value={caption}
+                onChange={(val) => setCaption(val.slice(0, MAX_CAPTION))}
+                placeholder={
+                  postMode === "text"
+                    ? "What's on your mind? Share a lesson or a moment. Type @ to mention someone."
+                    : "What happened, and what did it mean to you? Type @ to mention someone."
+                }
+                className="w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-[15px] leading-relaxed text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#5B32EA] focus:bg-white focus:ring-4 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-violet-500 dark:focus:bg-slate-800 dark:focus:ring-violet-950"
+              />
+            </div>
+
+            {/* Theme */}
+            <fieldset>
+              <legend className="mb-2 text-sm font-bold text-slate-800 dark:text-slate-100">
+                Theme
+              </legend>
+              <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 scrollbar-none">
+                {EXPERIENCE_CATEGORIES.map((item) => {
+                  const active = category === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      disabled={loading}
+                      aria-pressed={active}
+                      onClick={() => setCategory(item)}
+                      className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+                        active
+                          ? "bg-[#5B32EA] text-white shadow-sm"
+                          : "bg-slate-100 text-slate-700 hover:bg-violet-50 hover:text-[#5B32EA] dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Feeling */}
+            <fieldset>
+              <legend className="mb-2 text-sm font-bold text-slate-800 dark:text-slate-100">
+                How are you feeling?{" "}
+                <span className="font-normal text-slate-400">Optional</span>
+              </legend>
+              <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 scrollbar-none">
+                {FEELING_OPTIONS.map(({ label, emoji }) => {
+                  const active = feeling === label;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={loading}
+                      aria-pressed={active}
+                      onClick={() => setFeeling(active ? "" : label)}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+                        active
+                          ? "border-[#5B32EA] bg-violet-50 text-[#5B32EA] dark:border-violet-400 dark:bg-violet-950/60 dark:text-violet-200"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600"
+                      }`}
+                    >
+                      <span aria-hidden="true">{emoji}</span>
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Location */}
+            <div>
+              <label
+                htmlFor="post-location"
+                className="mb-2 block text-sm font-bold text-slate-800 dark:text-slate-100"
+              >
+                Location{" "}
+                <span className="font-normal text-slate-400">Optional</span>
+              </label>
+              <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 transition focus-within:border-[#5B32EA] focus-within:bg-white focus-within:ring-4 focus-within:ring-violet-100 dark:border-slate-700 dark:bg-slate-800 dark:focus-within:border-violet-500 dark:focus-within:bg-slate-800 dark:focus-within:ring-violet-950">
+                <MapPinIcon className="h-5 w-5 shrink-0 text-rose-500" />
+                <input
+                  id="post-location"
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value.slice(0, 80))}
+                  disabled={loading}
+                  placeholder="Where did this happen?"
+                  className="min-w-0 flex-1 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100"
+                />
+                {location && (
+                  <button
+                    type="button"
+                    onClick={() => setLocation("")}
+                    aria-label="Clear location"
+                    className="rounded-full p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                  >
+                    <XMarkIcon className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Audience */}
+            <fieldset>
+              <legend className="mb-2 text-sm font-bold text-slate-800 dark:text-slate-100">
+                Who can see this?
+              </legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {AUDIENCES.map(({ value, label, hint, Icon }) => {
+                  const active = audience === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      disabled={loading}
+                      aria-pressed={active}
+                      onClick={() => setAudience(value)}
+                      className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ${
+                        active
+                          ? "border-[#5B32EA] bg-violet-50 dark:border-violet-400 dark:bg-violet-950/50"
+                          : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                          active
+                            ? "bg-[#5B32EA] text-white"
+                            : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                        }`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold text-slate-900 dark:text-white">
+                          {label}
+                        </span>
+                        <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                          {hint}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
           </div>
 
-          {/* Location */}
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800">
-            <MapPinIcon className="h-4 w-4 shrink-0 text-rose-500" />
-            <input
-              type="text"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              disabled={loading}
-              placeholder="Add location..."
-              aria-label="Add location"
-              className="w-full bg-transparent text-xs font-medium text-slate-700 outline-none placeholder:text-slate-400 dark:text-slate-200"
-            />
-          </div>
-
-          {/* Audience */}
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800">
-            {audience === "public" ? (
-              <GlobeAmericasIcon className="h-4 w-4 shrink-0 text-[#5B32EA] dark:text-violet-400" />
-            ) : (
-              <UsersIcon className="h-4 w-4 shrink-0 text-[#5B32EA] dark:text-violet-400" />
+          {/* ------------------------------ Footer ------------------------------ */}
+          <div className="shrink-0 border-t border-slate-100 bg-white/95 px-5 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+            {error && (
+              <div
+                role="alert"
+                className="mb-3 flex items-start gap-2 rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+              >
+                <ExclamationCircleIcon className="mt-0.5 h-5 w-5 shrink-0" />
+                <span className="flex-1">{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setError("")}
+                  aria-label="Dismiss message"
+                  className="rounded-full p-0.5 hover:bg-rose-100 dark:hover:bg-rose-900/50"
+                >
+                  <XMarkIcon className="h-4 w-4" />
+                </button>
+              </div>
             )}
-            <select
-              aria-label="Audience"
-              value={audience}
-              onChange={(e) => setAudience(e.target.value)}
-              disabled={loading}
-              className="w-full bg-transparent text-xs font-medium text-slate-700 outline-none dark:text-slate-200"
-            >
-              <option value="public" className="dark:bg-slate-900">
-                Public (Everyone)
-              </option>
-              <option value="friends" className="dark:bg-slate-900">
-                Mutual Friends
-              </option>
-            </select>
-          </div>
-        </div>
 
-        {/* Share Button */}
-        <button
-          type="button"
-          onClick={handleShare}
-          disabled={!canSubmit}
-          className="w-full cursor-pointer rounded-xl bg-gradient-to-r from-[#5B32EA] to-[#7448FF] py-3 text-sm font-bold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {loading
-            ? "Sharing Experience..."
-            : selectedFile
-            ? "Share Photo Experience"
-            : "Share Text Experience"}
-        </button>
-      </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="hidden text-xs text-slate-400 sm:block">
+                Press Ctrl + Enter to share
+              </span>
+
+              <button
+                type="button"
+                onClick={handleShare}
+                disabled={!canSubmit}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#5B32EA] to-[#7448FF] px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:opacity-95 active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:min-w-[160px]"
+              >
+                {loading ? (
+                  <>
+                    <ArrowPathIcon className="h-4 w-4 animate-spin" />
+                    Sharing...
+                  </>
+                ) : selectedFile ? (
+                  "Share photo"
+                ) : (
+                  "Share post"
+                )}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </Modal>
   );
 }

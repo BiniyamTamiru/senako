@@ -961,19 +961,29 @@ export default function Post({
         </div>
       )}
 
-      {/* IMAGE */}
+      {/* IMAGE (full photo, never cropped) */}
 
       {image && (
         <button
           type="button"
           onClick={() => setLightbox(true)}
           aria-label="View photo full screen"
-          className="block w-full cursor-zoom-in bg-slate-100 dark:bg-slate-950"
+          className="relative block w-full cursor-zoom-in overflow-hidden bg-slate-900"
         >
+          {/* Blurred copy of the photo fills the empty space */}
+          <img
+            src={image}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl"
+          />
+
+          {/* The photo itself: object-contain shows all of it */}
           <img
             src={image}
             alt={`Photo shared by ${liveAuthorName}`}
-            className="max-h-[560px] w-full object-cover object-center"
+            loading="lazy"
+            className="relative mx-auto block max-h-[75vh] w-full object-contain"
           />
         </button>
       )}

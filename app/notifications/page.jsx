@@ -154,7 +154,7 @@ export default function NotificationsPage() {
             type="button"
             onClick={() => router.push("/")}
             aria-label="Back to Home"
-            className="group inline-flex min-h-[38px] items-center gap-2 rounded-full border border-indigo-200/80 bg-white/90 pl-2 pr-3.5 py-1.5 text-xs font-bold text-indigo-950 shadow-xs backdrop-blur-xs transition-all duration-200 hover:-translate-x-0.5 hover:border-[#5B32EA]/40 hover:bg-gradient-to-r hover:from-violet-50 hover:to-indigo-50 hover:text-[#4F26E2] hover:shadow-sm active:scale-95 dark:border-slate-700/80 dark:bg-slate-900/90 dark:text-slate-100 dark:hover:border-violet-500/40 dark:hover:from-violet-950/70 dark:hover:to-indigo-950/70 dark:hover:text-violet-300"
+            className="group inline-flex min-h-[38px] items-center gap-2 rounded-full border border-indigo-200/80 bg-white/90 py-1.5 pl-2 pr-3.5 text-xs font-bold text-indigo-950 shadow-xs backdrop-blur-xs transition-all duration-200 hover:-translate-x-0.5 hover:border-[#5B32EA]/40 hover:bg-gradient-to-r hover:from-violet-50 hover:to-indigo-50 hover:text-[#4F26E2] hover:shadow-sm active:scale-95 dark:border-slate-700/80 dark:bg-slate-900/90 dark:text-slate-100 dark:hover:border-violet-500/40 dark:hover:from-violet-950/70 dark:hover:to-indigo-950/70 dark:hover:text-violet-300"
           >
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-violet-100/90 text-[#5B32EA] transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:bg-[#5B32EA] group-hover:text-white dark:bg-violet-950 dark:text-violet-300 dark:group-hover:bg-violet-600 dark:group-hover:text-white">
               <ArrowLeftIcon className="h-3.5 w-3.5 stroke-[2.5]" />
