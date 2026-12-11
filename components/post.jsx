@@ -20,6 +20,7 @@ import {
   TrashIcon,
   MapPinIcon,
   ClipboardDocumentIcon,
+  ArrowUturnRightIcon,
 } from "@heroicons/react/24/outline";
 
 import {
@@ -169,6 +170,7 @@ function ActionButton({
       onClick={onClick}
       disabled={disabled}
       aria-pressed={active}
+      aria-label={label}
       className={`flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-2 text-sm font-semibold transition active:scale-95 disabled:opacity-60 ${
         active
           ? activeClass
@@ -176,7 +178,7 @@ function ActionButton({
       }`}
     >
       <span className="h-5 w-5 shrink-0">{icon}</span>
-      <span>{label}</span>
+      <span className="max-[360px]:hidden">{label}</span>
     </button>
   );
 }
@@ -207,6 +209,273 @@ function AttachmentView({ attachment, compact = false }) {
 }
 
 // --------------------------------------------------
+// SHARED POST CARD (the original post embedded inside a share)
+// --------------------------------------------------
+// Reads the original post live, so edits show up and a deleted
+// original shows "isn't available" instead of breaking.
+
+function SharedPostCard({ postId, interactive = true }) {
+  const router = useRouter();
+  const [original, setOriginal] = useState(undefined); // undefined = loading, null = gone
+
+  useEffect(() => {
+    if (!postId) return;
+
+    setOriginal(undefined);
+
+    const unsubscribe = onSnapshot(
+      doc(db, "posts", postId),
+      (snap) => setOriginal(snap.exists() ? snap.data() : null),
+      (error) => {
+        console.error("Shared post error:", error);
+        setOriginal(null);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [postId]);
+
+  if (original === undefined) {
+    return (
+      <div className="h-24 animate-pulse rounded-2xl bg-slate-100 dark:bg-slate-800" />
+    );
+  }
+
+  if (original === null) {
+    return (
+      <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-5 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+        This story isn&apos;t available anymore.
+      </div>
+    );
+  }
+
+  const name =
+    original.username?.trim() || "Anonymous";
+
+  function open() {
+    if (interactive) router.push(`/?post=${postId}`);
+  }
+
+  return (
+    <div
+      role={interactive ? "link" : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") open();
+      }}
+      className={`overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 ${
+        interactive
+          ? "cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/60"
+          : ""
+      }`}
+    >
+      {original.image && (
+        <img
+          src={original.image}
+          alt={`Photo shared by ${name}`}
+          loading="lazy"
+          className="max-h-72 w-full object-cover"
+        />
+      )}
+
+      <div className="p-3">
+        <div className="flex items-center gap-2.5">
+          <AvatarWithStatus
+            userId={original.userId}
+            src={original.profileImg || "/image/logo.png"}
+            alt={name}
+            sizeClass="h-9 w-9"
+            dotSize="sm"
+          />
+
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              {name}
+            </p>
+
+            {original.timestamp?.toDate && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                <Moment fromNow>{original.timestamp.toDate()}</Moment>
+              </p>
+            )}
+          </div>
+        </div>
+
+        {original.caption && (
+          <p className="mt-2 line-clamp-5 whitespace-pre-wrap break-words text-[14.5px] leading-relaxed text-slate-700 dark:text-slate-300">
+            <EmojiText text={original.caption} />
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------
+// SHARE MODAL (write a caption, choose audience, share)
+// --------------------------------------------------
+
+// Change these to match the audience values your create-post form saves
+const SHARE_AUDIENCES = [
+  { value: "public", label: "Public" },
+  { value: "followers", label: "Followers" },
+  { value: "private", label: "Only me" },
+];
+
+function ShareModal({
+  open,
+  onClose,
+  postId,
+  actorImage,
+  actorUsername,
+  uid,
+  onShare,
+}) {
+  const [caption, setCaption] = useState("");
+  const [audience, setAudience] = useState("public");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  // Keep the latest onClose without re-running the effect below
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // Reset the form each time the modal opens; Esc closes it
+  useEffect(() => {
+    if (!open) return;
+
+    setCaption("");
+    setAudience("public");
+    setError("");
+
+    function handleKey(e) {
+      if (e.key === "Escape") onCloseRef.current?.();
+    }
+
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [open]);
+
+  if (!open) return null;
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+
+    setBusy(true);
+    setError("");
+
+    try {
+      await onShare({ caption, audience });
+      onClose();
+    } catch (err) {
+      console.error("Failed to share post:", err);
+      setError("Could not share this story. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-slate-900 sm:rounded-3xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+          <h3
+            id="share-modal-title"
+            className="text-base font-bold text-slate-900 dark:text-white"
+          >
+            Share story
+          </h3>
+
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            disabled={busy}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+          >
+            <XMarkIcon className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          <div className="flex items-center gap-3">
+            <AvatarWithStatus
+              userId={uid}
+              src={actorImage}
+              alt="You"
+              sizeClass="h-10 w-10"
+              dotSize="sm"
+            />
+
+            <div>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {actorUsername}
+              </p>
+
+              <select
+                value={audience}
+                onChange={(e) => setAudience(e.target.value)}
+                disabled={busy}
+                className="mt-0.5 rounded-md border-none bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 outline-none dark:bg-slate-800 dark:text-slate-300"
+              >
+                {SHARE_AUDIENCES.map((a) => (
+                  <option key={a.value} value={a.value}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <textarea
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            rows={3}
+            maxLength={2200}
+            autoFocus
+            disabled={busy}
+            placeholder="Say something about this story..."
+            className="w-full resize-none border-none bg-transparent text-[15.5px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
+          />
+
+          <SharedPostCard postId={postId} interactive={false} />
+
+          {error && (
+            <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="border-t border-slate-100 px-5 py-3 dark:border-slate-800">
+          <button
+            type="submit"
+            disabled={busy}
+            className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 active:scale-[0.98] disabled:opacity-50 dark:bg-[#5B32EA] dark:hover:bg-violet-600"
+          >
+            {busy ? "Sharing..." : "Share now"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// --------------------------------------------------
 // COMMENTS: LIKES, MENU, ROW, THREAD
 // --------------------------------------------------
 // Data layout in Firestore:
@@ -214,6 +483,7 @@ function AttachmentView({ attachment, compact = false }) {
 //   posts/{postId}/comments/{commentId}/likes/{uid}
 //   posts/{postId}/comments/{commentId}/replies/{replyId}
 //   posts/{postId}/comments/{commentId}/replies/{replyId}/likes/{uid}
+//   posts/{originalPostId}/shares/{sharePostId}
 //
 // Edited comments get: { edited: true, editedAt: serverTimestamp() }
 
@@ -952,12 +1222,16 @@ export default function Post({
   location = "",
   audience = "public",
   postType = "text",
+  sharedPostId = null, // set when this post is a share of another post
   timestamp = null,
 }) {
   const router = useRouter();
   const commentRef = useRef(null);
   const commentFileRef = useRef(null);
   const menuRef = useRef(null);
+
+  // Shares are always recorded on the ORIGINAL post
+  const rootPostId = sharedPostId || id;
 
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -970,6 +1244,7 @@ export default function Post({
 
   const [relateCount, setRelateCount] = useState(relates);
   const [supportCount, setSupportCount] = useState(supports);
+  const [shareCount, setShareCount] = useState(0);
 
   const [comment, setComment] = useState("");
   const [comments, setComments] = useState([]);
@@ -985,6 +1260,7 @@ export default function Post({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isTargeted, setIsTargeted] = useState(false);
@@ -1092,6 +1368,10 @@ export default function Post({
     userProfile?.image ||
     currentUser?.photoURL ||
     "/image/logo.png";
+
+  // Only public posts can be shared by others (owners can share their own)
+  const canShare =
+    Boolean(currentUser) && (audience === "public" || isOwner);
 
   // --------------------------------------------------
   // OPEN USER PROFILE
@@ -1252,6 +1532,22 @@ export default function Post({
   }, [id, uid, authLoading]);
 
   // --------------------------------------------------
+  // LIVE SHARE COUNT (of the original post)
+  // --------------------------------------------------
+
+  useEffect(() => {
+    if (!rootPostId) return;
+
+    const unsubscribe = onSnapshot(
+      collection(db, "posts", rootPostId, "shares"),
+      (snapshot) => setShareCount(snapshot.size),
+      (error) => console.error("Shares error:", error)
+    );
+
+    return () => unsubscribe();
+  }, [rootPostId]);
+
+  // --------------------------------------------------
   // LIVE LIST OF PEOPLE WHO REACTED
   // --------------------------------------------------
 
@@ -1334,11 +1630,85 @@ export default function Post({
       setMenuOpen(false);
 
       await deleteDoc(doc(db, "posts", id));
+
+      // If this was a share, remove its record from the original post
+      if (sharedPostId) {
+        try {
+          await deleteDoc(doc(db, "posts", sharedPostId, "shares", id));
+        } catch (err) {
+          console.error("Failed to remove share record:", err);
+        }
+      }
     } catch (error) {
       console.error("Failed to delete post:", error);
       alert("Could not delete post. Please try again.");
     } finally {
       setDeleting(false);
+    }
+  }
+
+  // --------------------------------------------------
+  // SHARE POST
+  // --------------------------------------------------
+  // Creates a NEW post owned by the current user:
+  //   { postType: "share", sharedPostId: <original id>, caption: <their words> }
+  // plus a record in posts/{original}/shares/{newPostId} for the count.
+
+  async function handleShare({ caption: shareCaption, audience: shareAudience }) {
+    if (!id || !uid || !currentUser) {
+      throw new Error("You must be signed in to share.");
+    }
+
+    const text = shareCaption.trim();
+
+    // One batch so the share post and its record are created together
+    const newPostRef = doc(collection(db, "posts"));
+    const batch = writeBatch(db);
+
+    batch.set(newPostRef, {
+      userId: uid,
+      username: actorUsername,
+      profileImg: actorImage,
+      caption: text,
+      image: null,
+      category: "",
+      feeling: "",
+      location: "",
+      audience: shareAudience,
+      postType: "share",
+      sharedPostId: rootPostId,
+      timestamp: serverTimestamp(),
+    });
+
+    batch.set(doc(db, "posts", rootPostId, "shares", newPostRef.id), {
+      userId: uid,
+      username: actorUsername,
+      profileImg: actorImage,
+      timestamp: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    // Notify the owner of the post that was shared (never yourself)
+    if (userId && userId !== uid) {
+      try {
+        await notifyOnComment({
+          postId: id,
+          postOwnerId: userId,
+          postImage: image || null,
+          commentText: text
+            ? `Shared your story: ${text}`
+            : "Shared your story",
+          author: {
+            uid,
+            username: actorUsername,
+            profileImg: actorImage,
+          },
+        });
+      } catch (notifyError) {
+        // The share is already saved, so don't fail the whole action
+        console.error("Failed to send share notification:", notifyError);
+      }
     }
   }
 
@@ -1525,8 +1895,6 @@ export default function Post({
   const visibleComments = showAllComments ? comments : comments.slice(0, 2);
   const hiddenCount = comments.length - visibleComments.length;
 
-  const hasMeta = Boolean(feeling || location);
-
   // --------------------------------------------------
   // RENDER
   // --------------------------------------------------
@@ -1569,6 +1937,16 @@ export default function Post({
           </button>
 
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500 dark:text-slate-400">
+            {sharedPostId && (
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <ArrowUturnRightIcon className="h-3.5 w-3.5" />
+                  shared a story
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+
             {timestamp?.toDate ? (
               <Moment fromNow>{timestamp.toDate()}</Moment>
             ) : (
@@ -1693,6 +2071,14 @@ export default function Post({
         </div>
       )}
 
+      {/* SHARED (ORIGINAL) POST */}
+
+      {sharedPostId && (
+        <div className="px-4 pb-3 sm:px-5">
+          <SharedPostCard postId={sharedPostId} />
+        </div>
+      )}
+
       {/* IMAGE (full photo, never cropped) */}
 
       {image && (
@@ -1722,7 +2108,10 @@ export default function Post({
 
       {/* STATS ROW */}
 
-      {(relateCount > 0 || supportCount > 0 || comments.length > 0) && (
+      {(relateCount > 0 ||
+        supportCount > 0 ||
+        comments.length > 0 ||
+        shareCount > 0) && (
         <div className="flex items-center justify-between gap-3 px-4 pt-3 text-[13px] text-slate-500 dark:text-slate-400 sm:px-5">
           <div className="flex items-center gap-3">
             {relateCount > 0 && (
@@ -1756,16 +2145,24 @@ export default function Post({
             )}
           </div>
 
-          {comments.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAllComments((prev) => !prev)}
-              className="font-medium hover:underline"
-            >
-              {comments.length}{" "}
-              {comments.length === 1 ? "reflection" : "reflections"}
-            </button>
-          )}
+          <div className="flex items-center gap-3">
+            {comments.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllComments((prev) => !prev)}
+                className="font-medium hover:underline"
+              >
+                {comments.length}{" "}
+                {comments.length === 1 ? "reflection" : "reflections"}
+              </button>
+            )}
+
+            {shareCount > 0 && (
+              <span className="font-medium">
+                {shareCount} {shareCount === 1 ? "share" : "shares"}
+              </span>
+            )}
+          </div>
         </div>
       )}
 
@@ -1810,6 +2207,16 @@ export default function Post({
             activeClass=""
             onClick={() => commentRef.current?.focus()}
           />
+
+          {canShare && (
+            <ActionButton
+              icon={<ArrowUturnRightIcon className="h-5 w-5" />}
+              label="Share"
+              active={false}
+              activeClass=""
+              onClick={() => setShareOpen(true)}
+            />
+          )}
 
           <button
             type="button"
@@ -2117,6 +2524,18 @@ export default function Post({
           </div>
         </div>
       )}
+
+      {/* SHARE MODAL */}
+
+      <ShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        postId={rootPostId}
+        actorImage={actorImage}
+        actorUsername={actorUsername}
+        uid={uid}
+        onShare={handleShare}
+      />
 
       {/* EDIT POST MODAL */}
 

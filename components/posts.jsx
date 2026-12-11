@@ -1,4 +1,3 @@
-
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -82,6 +81,7 @@ export default function Posts() {
           location={post.location || ""}
           audience={post.audience || "public"}
           postType={post.postType || "text"}
+          sharedPostId={post.sharedPostId || null}
           timestamp={post.timestamp || null}
         />
       ))}

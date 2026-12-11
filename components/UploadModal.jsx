@@ -30,9 +30,15 @@ import {
   ExclamationCircleIcon,
 } from "@heroicons/react/24/outline";
 
-const MAX_CAPTION = 2200;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const MAX_CAPTION = 5000;
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+const ALLOWED_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+];
 
 const EXPERIENCE_CATEGORIES = [
   "Milestone",
@@ -141,12 +147,12 @@ export default function UploadModal() {
     if (!file) return;
 
     if (!ALLOWED_TYPES.includes(file.type)) {
-      setError("That file type isn't supported. Use a JPG, PNG, WEBP or GIF.");
+      setError("Unsupported image format. Use JPG, PNG, WEBP, GIF or AVIF.");
       return;
     }
 
     if (file.size > MAX_IMAGE_BYTES) {
-      setError("That image is over 5 MB. Choose a smaller one.");
+      setError("That image is larger than 15 MB. Choose a smaller image.");
       return;
     }
 
@@ -543,7 +549,7 @@ export default function UploadModal() {
             {/* Hidden file input */}
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
               ref={filePickerRef}
               onChange={handleFileChange}
               className="hidden"
@@ -607,8 +613,8 @@ export default function UploadModal() {
                     {dragging ? "Drop to add" : "Add a photo"}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Drag one here, paste it, or tap to browse. JPG, PNG, WEBP or
-                    GIF up to 5 MB. Photos are optional.
+                    Drag one here, paste it, or tap to browse. JPG, PNG, WEBP, GIF or
+                    AVIF up to 15 MB. Photos are optional.
                   </span>
                 </button>
               ))}
