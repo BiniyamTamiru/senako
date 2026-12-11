@@ -156,9 +156,12 @@ function EmojiPicker({ onEmojiSelect, theme }) {
 // SMALL UI PIECES
 // --------------------------------------------------
 
+// Mobile: icon + small count (always fits 5 buttons in one row)
+// Desktop (sm and up): icon + text label
 function ActionButton({
   icon,
   label,
+  count = 0,
   active,
   activeClass,
   onClick,
@@ -171,14 +174,22 @@ function ActionButton({
       disabled={disabled}
       aria-pressed={active}
       aria-label={label}
-      className={`flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-2 text-sm font-semibold transition active:scale-95 disabled:opacity-60 ${
+      title={label}
+      className={`flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1 text-sm font-semibold transition active:scale-95 disabled:opacity-60 sm:gap-2 sm:px-2 ${
         active
           ? activeClass
           : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
       }`}
     >
-      <span className="h-5 w-5 shrink-0">{icon}</span>
-      <span className="max-[360px]:hidden">{label}</span>
+      <span className="shrink-0">{icon}</span>
+
+      {count > 0 && (
+        <span className="text-xs font-semibold tabular-nums sm:hidden">
+          {count}
+        </span>
+      )}
+
+      <span className="hidden truncate sm:inline">{label}</span>
     </button>
   );
 }
@@ -249,8 +260,7 @@ function SharedPostCard({ postId, interactive = true }) {
     );
   }
 
-  const name =
-    original.username?.trim() || "Anonymous";
+  const name = original.username?.trim() || "Anonymous";
 
   function open() {
     if (interactive) router.push(`/?post=${postId}`);
@@ -313,7 +323,7 @@ function SharedPostCard({ postId, interactive = true }) {
 }
 
 // --------------------------------------------------
-// SHARE MODAL (write a caption, choose audience, share)
+// SHARE MODAL (bottom sheet on mobile, centered dialog on desktop)
 // --------------------------------------------------
 
 // Change these to match the audience values your create-post form saves
@@ -336,27 +346,40 @@ function ShareModal({
   const [audience, setAudience] = useState("public");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [visible, setVisible] = useState(false); // drives the slide-up animation
 
-  // Keep the latest onClose without re-running the effect below
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  // Reset the form each time the modal opens; Esc closes it
+  // Reset form, animate in, lock page scroll, close on Escape
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setVisible(false);
+      return;
+    }
 
     setCaption("");
     setAudience("public");
     setError("");
+
+    const frame = requestAnimationFrame(() => setVisible(true));
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
 
     function handleKey(e) {
       if (e.key === "Escape") onCloseRef.current?.();
     }
 
     document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleKey);
+    };
   }, [open]);
 
   if (!open) return null;
@@ -381,8 +404,10 @@ function ShareModal({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:p-4"
-      onClick={onClose}
+      className={`fixed inset-0 z-[100] flex items-end justify-center backdrop-blur-sm transition-colors duration-200 sm:items-center sm:p-4 ${
+        visible ? "bg-black/50" : "bg-black/0"
+      }`}
+      onClick={() => !busy && onClose()}
     >
       <form
         onSubmit={submit}
@@ -390,12 +415,22 @@ function ShareModal({
         aria-modal="true"
         aria-labelledby="share-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-slate-900 sm:rounded-3xl"
+        className={`flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl transition-all duration-300 ease-out dark:bg-slate-900 sm:max-h-[85vh] sm:rounded-3xl ${
+          visible
+            ? "translate-y-0 opacity-100"
+            : "translate-y-full opacity-0 sm:translate-y-4 sm:scale-95"
+        }`}
       >
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+        {/* Grab handle (mobile) */}
+        <div className="flex justify-center pt-2.5 sm:hidden">
+          <span className="h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+        </div>
+
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 pb-3 pt-2 sm:border-b sm:border-slate-100 sm:py-4 sm:dark:border-slate-800">
           <h3
             id="share-modal-title"
-            className="text-base font-bold text-slate-900 dark:text-white"
+            className="text-lg font-bold text-slate-900 dark:text-white"
           >
             Share story
           </h3>
@@ -405,51 +440,59 @@ function ShareModal({
             aria-label="Close"
             onClick={onClose}
             disabled={busy}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 active:scale-95 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
             <XMarkIcon className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        {/* Scrollable body */}
+        <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 pb-4">
           <div className="flex items-center gap-3">
             <AvatarWithStatus
               userId={uid}
               src={actorImage}
               alt="You"
-              sizeClass="h-10 w-10"
+              sizeClass="h-11 w-11"
               dotSize="sm"
             />
 
-            <div>
-              <p className="text-sm font-bold text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-bold text-slate-900 dark:text-white">
                 {actorUsername}
               </p>
 
-              <select
-                value={audience}
-                onChange={(e) => setAudience(e.target.value)}
-                disabled={busy}
-                className="mt-0.5 rounded-md border-none bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 outline-none dark:bg-slate-800 dark:text-slate-300"
-              >
+              {/* Audience as pill buttons: easy to tap on a phone */}
+              <div className="mt-1 flex flex-wrap gap-1.5">
                 {SHARE_AUDIENCES.map((a) => (
-                  <option key={a.value} value={a.value}>
+                  <button
+                    key={a.value}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setAudience(a.value)}
+                    aria-pressed={audience === a.value}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      audience === a.value
+                        ? "bg-indigo-600 text-white dark:bg-[#5B32EA]"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    }`}
+                  >
                     {a.label}
-                  </option>
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
           </div>
 
+          {/* text-base (16px) stops iOS Safari from zooming on focus */}
           <textarea
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             rows={3}
             maxLength={2200}
-            autoFocus
             disabled={busy}
             placeholder="Say something about this story..."
-            className="w-full resize-none border-none bg-transparent text-[15.5px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="w-full resize-none rounded-2xl border-none bg-slate-50 p-3.5 text-base leading-relaxed text-slate-800 outline-none ring-1 ring-slate-200 placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-300 dark:bg-slate-800/60 dark:text-slate-100 dark:ring-slate-700 dark:placeholder:text-slate-500 dark:focus:ring-indigo-500/50"
           />
 
           <SharedPostCard postId={postId} interactive={false} />
@@ -461,12 +504,14 @@ function ShareModal({
           )}
         </div>
 
-        <div className="border-t border-slate-100 px-5 py-3 dark:border-slate-800">
+        {/* Sticky footer, clear of the iPhone home bar */}
+        <div className="border-t border-slate-100 bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 dark:border-slate-800 dark:bg-slate-900">
           <button
             type="submit"
             disabled={busy}
-            className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 active:scale-[0.98] disabled:opacity-50 dark:bg-[#5B32EA] dark:hover:bg-violet-600"
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 text-[15px] font-semibold text-white shadow-sm transition hover:bg-indigo-500 active:scale-[0.98] disabled:opacity-50 dark:bg-[#5B32EA] dark:hover:bg-violet-600"
           >
+            <ArrowUturnRightIcon className="h-5 w-5" />
             {busy ? "Sharing..." : "Share now"}
           </button>
         </div>
@@ -2169,16 +2214,17 @@ export default function Post({
       {/* ACTION BAR */}
 
       {currentUser && (
-        <div className="mx-4 mt-3 flex items-center gap-1 border-y border-slate-100 py-1 dark:border-slate-800 sm:mx-5">
+        <div className="mx-3 mt-3 flex items-center gap-0.5 border-y border-slate-100 py-1 dark:border-slate-800 sm:mx-5 sm:gap-1">
           <ActionButton
             icon={
               related ? (
-                <HeartSolid className="h-5 w-5" />
+                <HeartSolid className="h-6 w-6 sm:h-5 sm:w-5" />
               ) : (
-                <HeartIcon className="h-5 w-5" />
+                <HeartIcon className="h-6 w-6 sm:h-5 sm:w-5" />
               )
             }
             label="Relate"
+            count={relateCount}
             active={related}
             activeClass="bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-300"
             disabled={loading.relates}
@@ -2188,12 +2234,13 @@ export default function Post({
           <ActionButton
             icon={
               supported ? (
-                <HandSolid className="h-5 w-5" />
+                <HandSolid className="h-6 w-6 sm:h-5 sm:w-5" />
               ) : (
-                <HandRaisedIcon className="h-5 w-5" />
+                <HandRaisedIcon className="h-6 w-6 sm:h-5 sm:w-5" />
               )
             }
             label="Support"
+            count={supportCount}
             active={supported}
             activeClass="bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300"
             disabled={loading.supports}
@@ -2201,8 +2248,11 @@ export default function Post({
           />
 
           <ActionButton
-            icon={<ChatBubbleOvalLeftEllipsisIcon className="h-5 w-5" />}
+            icon={
+              <ChatBubbleOvalLeftEllipsisIcon className="h-6 w-6 sm:h-5 sm:w-5" />
+            }
             label="Reflect"
+            count={comments.length}
             active={false}
             activeClass=""
             onClick={() => commentRef.current?.focus()}
@@ -2210,8 +2260,9 @@ export default function Post({
 
           {canShare && (
             <ActionButton
-              icon={<ArrowUturnRightIcon className="h-5 w-5" />}
+              icon={<ArrowUturnRightIcon className="h-6 w-6 sm:h-5 sm:w-5" />}
               label="Share"
+              count={shareCount}
               active={false}
               activeClass=""
               onClick={() => setShareOpen(true)}
@@ -2231,9 +2282,9 @@ export default function Post({
             }`}
           >
             {saved ? (
-              <BookmarkSolid className="h-5 w-5" />
+              <BookmarkSolid className="h-6 w-6 sm:h-5 sm:w-5" />
             ) : (
-              <BookmarkIcon className="h-5 w-5" />
+              <BookmarkIcon className="h-6 w-6 sm:h-5 sm:w-5" />
             )}
           </button>
         </div>
